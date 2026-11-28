@@ -145,7 +145,9 @@ export class NurseFinancialAccountService {
     await q.query(`UPDATE nurse_financial_currency_accounts SET prepaid_balance=prepaid_balance+$2::numeric,
       version=version+1,updated_by=$3,updated_at=statement_timestamp() WHERE id=$1`,
     [account.id,fromMinor(prepaid),actor]);
-    await this.recomputeEligibility(q,nurseId,input.currencyCode);
+    const currencies = await q.query(`SELECT currency_code FROM nurse_financial_currency_accounts
+      WHERE nurse_id=$1 ORDER BY currency_code`,[nurseId]);
+    for (const {currency_code} of currencies.rows) await this.recomputeEligibility(q,nurseId,currency_code);
     await this.audit(q,actor,nurseId,'financial.legacy_account_reconciled',input);
     return this.listAccounts(q,nurseId);
   }
