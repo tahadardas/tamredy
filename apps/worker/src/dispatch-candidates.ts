@@ -24,6 +24,8 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
       UNION ALL
       SELECT (item->>'nurseId')::uuid AS nurse_id, item AS snapshot
       FROM jsonb_array_elements($3::jsonb) AS entries(item)
+    ), reputation AS MATERIALIZED (
+      SELECT commission_global_mean() AS mean WHERE EXISTS (SELECT 1 FROM geographic)
     )
     SELECT n.id AS "nurseId", EXISTS(SELECT 1 FROM request_offers o
         WHERE o.nurse_id=n.id AND o.request_id=req.id) AS "alreadyOffered",
@@ -32,9 +34,10 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
         WHEN n.availability_intent<>'AVAILABLE' OR n.work_status<>'AVAILABLE' THEN ARRAY['NURSE_NOT_AVAILABLE']
         WHEN n.last_heartbeat_at IS NULL OR n.last_heartbeat_at<req.service_start
             -coalesce(req.search_max_heartbeat_seconds,120)*interval '1 second' THEN ARRAY['HEARTBEAT_STALE']
-        ELSE nurse_eligibility_reasons(n.id,req.id,'OFFER',req.service_start,req.service_end,g.snapshot,$2,$4)
+        ELSE nurse_eligibility_reasons_with_mean(n.id,req.id,'OFFER',req.service_start,req.service_end,g.snapshot,$2,$4,reputation.mean)
       END AS reasons
-    FROM geographic g JOIN nurses n ON n.id=g.nurse_id JOIN users u ON u.id=n.user_id CROSS JOIN request req
+    FROM geographic g JOIN nurses n ON n.id=g.nurse_id JOIN users u ON u.id=n.user_id
+    CROSS JOIN request req CROSS JOIN reputation
     ORDER BY n.id`, [requestId, radiusMeters, locations === null ? null : JSON.stringify(locations), nightPolicyEnabled()]);
   return result.rows;
 }
