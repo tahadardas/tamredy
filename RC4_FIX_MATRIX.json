@@ -1,0 +1,376 @@
+[
+  {
+    "fixId": "RC4-001",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/nurses/nurse-financial-account.service.ts",
+      "apps/api/src/nurses/nurses.service.ts",
+      "apps/api/src/nurses/nurse-me.controller.ts",
+      "apps/api/src/nurses/nurse-financial.service.ts",
+      "apps/api/src/pricing/cash-currency.ts"
+    ],
+    "originalLines": [
+      "nurse-financial-account.service.ts:147–150",
+      "nurses.service.ts:24–31",
+      "nurse-me.controller.ts:111–113,146–154",
+      "nurse-financial.service.ts:36–45,73–80,128–142",
+      "cash-currency.ts:3–10"
+    ],
+    "rootCause": "A readiness query aggregated unrelated currency accounts.",
+    "correctedFiles": [
+      "apps/api/src/nurses/nurse-financial-account.service.ts",
+      "apps/api/src/nurses/nurses.service.ts",
+      "apps/api/src/nurses/nurse-me.controller.ts",
+      "apps/api/src/nurses/nurse-financial.service.ts",
+      "infra/db/migrations/086_rc4_operational_financial_eligibility.sql"
+    ],
+    "correctedFunctions": [
+      "accountStatus",
+      "listAccounts",
+      "availability",
+      "readiness",
+      "getFinancialSummary",
+      "nurse_financial_account_reasons"
+    ],
+    "commitSha": "cf8845963ca677cbc59c3d7268a63e783301148e",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-002",
+    "severity": "P0",
+    "originalFile": [
+      "infra/db/migrations/080_rc3_financial_accounts.sql",
+      "infra/db/migrations/081_rc3_commission_policy.sql",
+      "apps/api/src/nurses/nurse-financial-account.service.ts"
+    ],
+    "originalLines": [
+      "080_rc3_financial_accounts.sql:62–88",
+      "081_rc3_commission_policy.sql:94–110",
+      "nurse-financial-account.service.ts:103–150"
+    ],
+    "rootCause": "Legacy reconciliation was evaluated after the persisted eligibility flag.",
+    "correctedFiles": [
+      "infra/db/migrations/087_rc4_legacy_financial_reconciliation.sql",
+      "infra/db/migrations/086_rc4_operational_financial_eligibility.sql",
+      "apps/api/src/nurses/nurse-financial-account.service.ts"
+    ],
+    "correctedFunctions": [
+      "recompute_nurse_financial_eligibility",
+      "nurse_eligibility_reasons",
+      "reconcileLegacyAccount"
+    ],
+    "commitSha": "827ae8d2562cea866cfe305d3eb7f2e34476bac8",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs; node --test apps/api/tests/core-stabilization.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": "Production legacy accounts still require evidence and owner reconciliation."
+  },
+  {
+    "fixId": "RC4-003",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/nurses/nurse-financial-account.service.ts",
+      "apps/api/src/admin/admin-settings.controller.ts",
+      "apps/admin_web/src/nurse_financial_accounts.tsx",
+      "apps/api/src/dispatch/assignment.orchestrator.ts"
+    ],
+    "originalLines": [
+      "nurse-financial-account.service.ts:28–56",
+      "admin-settings.controller.ts:15–18",
+      "nurse_financial_accounts.tsx:5,55–86",
+      "assignment.orchestrator.ts:60–76"
+    ],
+    "rootCause": "New cash PREPAID/HYBRID policies could be selected without an approved funding path.",
+    "correctedFiles": [
+      "apps/api/src/nurses/nurse-financial-account.service.ts",
+      "apps/api/src/admin/admin-settings.controller.ts",
+      "apps/admin_web/src/nurse_financial_accounts.tsx"
+    ],
+    "correctedFunctions": [
+      "initializeAccount",
+      "updatePolicy",
+      "nurse_financial_default_policy",
+      "NurseFinancialAccounts"
+    ],
+    "commitSha": "39cecc2aa1d02f15c907e538bef9a11fb367c120",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs; node --test apps/api/tests/core-stabilization.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": "The owner must approve a receivables limit. Existing accounts preserve their models."
+  },
+  {
+    "fixId": "RC4-004",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/nurses/nurse-financial.service.ts"
+    ],
+    "originalLines": [
+      "nurse-financial.service.ts:63–67,133–138,168–172"
+    ],
+    "rootCause": "Total reserved credit was incorrectly subtracted from prepaid funds.",
+    "correctedFiles": [
+      "apps/api/src/nurses/nurse-financial-positions.ts",
+      "apps/api/src/nurses/nurse-financial.service.ts",
+      "apps/admin_web/src/nurse_financial_accounts.tsx",
+      "apps/nurse_app/lib/features/finance/financial_center_screen.dart"
+    ],
+    "correctedFunctions": [
+      "loadCurrencyPositions",
+      "getFinancialSummary",
+      "NurseFinancialAccounts",
+      "FinancialCenterScreen"
+    ],
+    "commitSha": "05e4201c904d72d18d565c23eeb618b83df3da10",
+    "verificationCommand": "node --test apps/api/tests/core-stabilization.pg.test.mjs; isolated PostgreSQL 100000/20000/30000 position probe",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-005",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/pricing/billing.service.ts"
+    ],
+    "originalLines": [
+      "billing.service.ts:232–269"
+    ],
+    "rootCause": "The operational financial state was recalculated only after full payment.",
+    "correctedFiles": [
+      "apps/api/src/pricing/billing.service.ts",
+      "apps/api/src/pricing/fees.service.ts",
+      "apps/nurse_app/lib/core/nurse_session_coordinator.dart",
+      "packages/flutter_core/lib/src/realtime.dart",
+      "packages/flutter_core/lib/src/core/notification_coordinator.dart"
+    ],
+    "correctedFunctions": [
+      "collectCash",
+      "enforce",
+      "nurse session financial event invalidation"
+    ],
+    "commitSha": "02ffa3c83efc6ddb4da40da8c9057e9d1e4b1047",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-006",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/assignment.orchestrator.ts",
+      "infra/db/migrations/081_rc3_commission_policy.sql",
+      "apps/nurse_app/lib/features/offers/"
+    ],
+    "originalLines": [
+      "dispatch.service.ts:26–40",
+      "assignment.orchestrator.ts:53–60,90–96",
+      "081_rc3_commission_policy.sql:3–23",
+      "features/offers"
+    ],
+    "rootCause": "Pre-acceptance shares used base commission and ignored request item quantities and duration.",
+    "correctedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/assignment.orchestrator.ts",
+      "apps/nurse_app/lib/features/offers/offer_store.dart",
+      "apps/nurse_app/lib/features/offers/incoming_offer_overlay.dart",
+      "packages/flutter_core/lib/src/core/api_models.dart"
+    ],
+    "correctedFunctions": [
+      "offersForUser",
+      "accept",
+      "assignLocked",
+      "TypedNurseOffer.fromJson"
+    ],
+    "commitSha": "b952cffd46ec4ce14c98f199f9d300e488fb754d",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs; node --test apps/api/tests/dispatch_acceptance.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-007",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/nurse-eligibility.engine.ts",
+      "infra/db/migrations/081_rc3_commission_policy.sql"
+    ],
+    "originalLines": [
+      "dispatch.service.ts:180–215",
+      "nurse-eligibility.engine.ts:7,43–73",
+      "081_rc3_commission_policy.sql:41–114"
+    ],
+    "rootCause": "A reserved scheduled assignment was activated without current medical and safety qualification.",
+    "correctedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/nurse-eligibility.engine.ts",
+      "apps/api/src/requests/requests.service.ts",
+      "infra/db/migrations/088_rc4_scheduled_departure_eligibility.sql",
+      "infra/db/migrations/090_rc4_guardian_departure_recheck.sql"
+    ],
+    "correctedFunctions": [
+      "transition",
+      "evaluate(DEPART)",
+      "nurse_eligibility_reasons",
+      "guardian_dispatch_denial"
+    ],
+    "commitSha": "69f144ac4208f84a8234b7054720e2a743c0c886",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-008",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/live-location/live-location-read.service.ts"
+    ],
+    "originalLines": [
+      "dispatch.service.ts:216–243",
+      "live-location-read.service.ts:40–52"
+    ],
+    "rootCause": "Arrival read a PostgreSQL snapshot after the authoritative reader refused it.",
+    "correctedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/live-location/live-location-read.service.ts",
+      "apps/api/src/nurses/nurses.controller.ts",
+      "packages/backend-policy/live-location.mjs"
+    ],
+    "correctedFunctions": [
+      "transition(arrive)",
+      "getNurseLocation",
+      "validLocation"
+    ],
+    "commitSha": "3c77cecb4d3f09be38ea270ac15e0d378da71499",
+    "verificationCommand": "node --test apps/api/tests/core-stabilization.pg.test.mjs; node --test apps/api/tests/rc4-redis.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-009",
+    "severity": "P1",
+    "originalFile": [
+      "apps/api/src/nurses/nurse-financial.service.ts",
+      "apps/api/src/pricing/fees.service.ts",
+      "apps/api/src/admin/admin-financial-report.service.ts"
+    ],
+    "originalLines": [
+      "nurse-financial.service.ts:18–45,82–99,128–172",
+      "fees.service.ts:41–106",
+      "admin-financial-report.service.ts:9–50"
+    ],
+    "rootCause": "Different financial reads used diverging formulas and could lose currency/precision information.",
+    "correctedFiles": [
+      "apps/api/src/nurses/nurse-financial.service.ts",
+      "apps/api/src/nurses/nurse-financial-positions.ts",
+      "apps/api/src/pricing/fees.service.ts",
+      "apps/api/src/admin/admin-financial-report.service.ts",
+      "apps/nurse_app/lib/features/finance/financial_center_screen.dart"
+    ],
+    "correctedFunctions": [
+      "getFinancialSummary",
+      "loadCurrencyPositions",
+      "currencyDues",
+      "loadFinancialDashboard"
+    ],
+    "commitSha": "98602aabdae1f1d52f113efca85c5ec15c6017ea",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs; node --test apps/api/tests/core-stabilization.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC4-010",
+    "severity": "P1",
+    "originalFile": [
+      "infra/db/migrations/081_rc3_commission_policy.sql",
+      "apps/worker/src/dispatch-candidates.ts",
+      "apps/worker/src/live-location.ts"
+    ],
+    "originalLines": [
+      "081_rc3_commission_policy.sql:3–23",
+      "dispatch-candidates.ts:12–39",
+      "live-location.ts:25–49"
+    ],
+    "rootCause": "Each geographically eligible nurse repeatedly queried the global review mean.",
+    "correctedFiles": [
+      "infra/db/migrations/089_rc4_dispatch_commission_resolution.sql",
+      "apps/worker/src/dispatch-candidates.ts"
+    ],
+    "correctedFunctions": [
+      "commission_global_mean",
+      "resolve_nurse_commission_with_mean",
+      "collectDispatchCandidates"
+    ],
+    "commitSha": "ba9742d1628d2ffbdd06e8b1029e9a8e1f9c0a5d",
+    "verificationCommand": "node --test apps/worker/tests/dispatch.test.mjs apps/worker/tests/open-dispatch.test.mjs; EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": "The mixed local load run had 429 responses from a single IP and Level B accept P95 exceeded the target."
+  },
+  {
+    "fixId": "RC4-011",
+    "severity": "P0",
+    "originalFile": [
+      "apps/api/src/capabilities/readiness.service.ts",
+      "worker/main.ts",
+      "infra/docker/docker-compose.prod.yml",
+      "infra/docker/release/verify.sh"
+    ],
+    "originalLines": [
+      "readiness.service.ts:47–117",
+      "worker/main.ts:46–67,109–126",
+      "docker-compose.prod.yml",
+      "release/verify.sh"
+    ],
+    "rootCause": "Configuration evidence did not explicitly distinguish transport configuration from device delivery and media.",
+    "correctedFiles": [
+      "apps/api/src/capabilities/readiness.service.ts",
+      "apps/api/src/capabilities/feature-capabilities.service.ts",
+      "apps/worker/src/main.ts",
+      "infra/docker/docker-compose.prod.yml",
+      "infra/docker/release/release-checks.py",
+      "packages/flutter_core/lib/src/core/api_models.dart"
+    ],
+    "correctedFunctions": [
+      "report",
+      "readinessStatus",
+      "snapshot",
+      "heartbeat",
+      "verify_response"
+    ],
+    "commitSha": "b1fcda5005059ac7833327ebb26ebe8b1e0dd259",
+    "verificationCommand": "node --test apps/api/tests/rc2-readiness.test.mjs; gh run view 46196585084",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": "Push to physical devices and WebRTC/ICE/TURN media still require Staging acceptance."
+  },
+  {
+    "fixId": "RC4-012",
+    "severity": "P0",
+    "originalFile": [
+      ".github/workflows/rc2-regression.yml",
+      ".github/workflows/rc3-release.yml",
+      "deploy/RELEASE_MANIFEST.json",
+      "deploy/SHA256SUMS.txt"
+    ],
+    "originalLines": [
+      ".github/workflows/rc2-regression.yml:1–9,30–68",
+      ".github/workflows/rc3-release.yml",
+      "deploy/RELEASE_MANIFEST.json",
+      "deploy/SHA256SUMS.txt"
+    ],
+    "rootCause": "The prior release workflow did not gate the final revision with full regression suites.",
+    "correctedFiles": [
+      ".github/workflows/production-release-gate.yml",
+      "deploy/RELEASE_MANIFEST.json",
+      "deploy/SHA256SUMS.txt"
+    ],
+    "correctedFunctions": [
+      "Production release gate",
+      "release package",
+      "isolated Docker smoke"
+    ],
+    "commitSha": "d20c21d925929170f342ae0e14db32a2a10a2cc6",
+    "verificationCommand": "gh run view 46196585084",
+    "verificationResult": "VERIFIED",
+    "remainingBlocker": null
+  }
+]
