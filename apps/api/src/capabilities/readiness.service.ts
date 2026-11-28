@@ -4,7 +4,15 @@ import { DbService } from '../db/db.service.js';
 import { GeoIndexService } from '../live-location/geo-index.service.js';
 import { missingMigrations, requiredMigrations } from '../../../../packages/backend-policy/schema.mjs';
 import { FeatureCapabilitiesService } from './feature-capabilities.service.js';
-import { featureCapabilities, runtimeConfigFingerprint } from '../../../../packages/backend-policy/capabilities.mjs';
+import { accountingCurrencyMismatch, CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
+import { featureCapabilities, RELEASE_VERSION, runtimeConfigFingerprint } from '../../../../packages/backend-policy/capabilities.mjs';
+
+function readinessStatus(required: boolean, configured: boolean|null, operational: boolean|null) {
+  if (!required) return 'DISABLED';
+  if (operational === false) return 'DEGRADED';
+  if (operational === true && configured) return 'OPERATIONAL';
+  return configured ? 'CONFIGURED' : 'UNKNOWN';
+}
 
 @Injectable()
 export class ReadinessService {
@@ -16,6 +24,9 @@ export class ReadinessService {
     const failures: string[] = [];
     const features = featureCapabilities();
     const expectedFingerprint = runtimeConfigFingerprint(features);
+    const currencyMatches = !accountingCurrencyMismatch();
+    checks.accountingCurrency = {ok:currencyMatches, operationalCurrency:CASH_CURRENCY_CODE};
+    if (!currencyMatches) failures.push('ACCOUNTING_CURRENCY_CONFIGURATION_MISMATCH');
     try {
       await this.db.query('SELECT 1');
       checks.database = {ok:true, pool:this.db.poolStats()};
@@ -51,7 +62,7 @@ export class ReadinessService {
       [limit, expectedFingerprint])).rows[0];
       const fresh = !!worker && Number(worker.age_seconds) <= limit;
       const configMatches = fresh && worker.runtime_config_fingerprint === expectedFingerprint;
-      const versionMatches = fresh && worker.worker_version === (process.env.TAMREEDY_RELEASE ?? '3.1.0-rc.3');
+      const versionMatches = fresh && worker.worker_version === (process.env.TAMREEDY_RELEASE ?? RELEASE_VERSION);
       const lastDispatchSuccess = worker?.dispatch_last_success_at;
       const dispatchOperational = fresh && !!lastDispatchSuccess &&
         Date.now() - new Date(lastDispatchSuccess).getTime() <= limit * 1000 &&
@@ -66,19 +77,21 @@ export class ReadinessService {
       else if (!dispatchOperational) failures.push('DISPATCH_UNAVAILABLE');
       const configured = fresh ? worker.push_configured === true : null;
       const operational = fresh ? worker.push_operational ?? null : null;
-      const pushStatus = !features.pushEnabled ? 'DISABLED' : !fresh || !configured ? 'UNKNOWN'
-        : operational === true ? 'OPERATIONAL' : operational === false ? 'DEGRADED' : 'CONFIGURED';
+      const pushStatus = readinessStatus(features.pushEnabled,configured,operational);
       checks.push = {status:pushStatus, configured, operational, required:features.pushEnabled,
+        deviceDelivery:features.pushEnabled ? 'UNKNOWN' : 'DISABLED',
         lastSuccessAt:worker?.push_last_success_at ?? null, lastErrorAt:worker?.push_last_error_at ?? null};
       if (features.pushEnabled && fresh && !configured) failures.push('FCM_NOT_CONFIGURED');
       if (features.pushEnabled && fresh && configured && operational === false) failures.push('FCM_DEGRADED');
       const realtimeOperational = fresh ? worker.realtime_operational ?? null : null;
-      checks.realtime = {operational:realtimeOperational, required:features.realtimeEnabled,
+      checks.realtime = {status:readinessStatus(features.realtimeEnabled,Boolean(process.env.REDIS_URL),realtimeOperational),
+        operational:realtimeOperational, required:features.realtimeEnabled,
         lastSuccessAt:worker?.realtime_last_success_at ?? null, lastErrorAt:worker?.realtime_last_error_at ?? null};
       if (features.realtimeEnabled && fresh && realtimeOperational !== true) failures.push('REALTIME_UNAVAILABLE');
     } catch {
       checks.worker = {ok:false, status:'unknown'};
       checks.push = {status:features.pushEnabled ? 'UNKNOWN' : 'DISABLED', required:features.pushEnabled};
+      checks.realtime = {status:features.realtimeEnabled ? 'UNKNOWN' : 'DISABLED', required:features.realtimeEnabled};
       failures.push('WORKER_MONITOR_UNAVAILABLE');
     }
     const redis = await this.geo.healthStatus();
@@ -104,7 +117,8 @@ export class ReadinessService {
     const turnUrls = process.env.TURN_URLS?.split(',').map(value => value.trim()).filter(Boolean) ?? [];
     const voiceConfigured = turnUrls.length > 0 && turnUrls.every(value => /^turns?:[^\s,]+$/.test(value))
       && Boolean(process.env.TURN_SHARED_SECRET?.trim());
-    checks.voice = {configured:voiceConfigured, required:voiceRequired};
+    checks.voice = {status:readinessStatus(voiceRequired,voiceConfigured,null),configured:voiceConfigured,
+      operational:null,mediaConnectivity:voiceRequired ? 'UNKNOWN' : 'DISABLED',required:voiceRequired};
     if (voiceRequired && !voiceConfigured) failures.push('VOICE_NOT_CONFIGURED');
     const capabilities = await this.capabilities.snapshot();
     checks.capabilities = {ok:capabilities.ordersStatus === 'available'};

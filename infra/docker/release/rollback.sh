@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname -- "$0")/common.sh"
 require_tools
 : "${BACKUP_DIR:?Set BACKUP_DIR to the restricted backup of this update}"
-[[ ${CONFIRM_MAINTENANCE_WINDOW:-} == tamreedy-rc3 ]] || fail 'Maintenance window confirmation required.'
+[[ ${CONFIRM_MAINTENANCE_WINDOW:-} == tamreedy-rc4 ]] || fail 'Maintenance window confirmation required.'
 [[ -s $BACKUP_DIR/applied-migrations.txt && -s $BACKUP_DIR/current-images.txt && -s $BACKUP_DIR/previous-release.json && -s $BACKUP_DIR/current-root.txt ]] || fail 'Previous release/schema evidence missing. An approved restoration plan is required.'
 [[ $(<"$BACKUP_DIR/current-root.txt") == "$current_root" ]] || fail 'Backup does not belong to the provided previous release.'
 exec 9>"$current_root/.tamreedy-deployment.lock"

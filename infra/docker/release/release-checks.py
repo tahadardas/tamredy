@@ -9,6 +9,9 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+RELEASE_VERSION = "3.1.0-rc.4"
+OPERATIONAL_CURRENCY = "SYP_NEW"
+
 
 def sha256(stream):
     digest = hashlib.sha256()
@@ -118,8 +121,10 @@ def validate_compose(data, expected_uploads):
     volume_name = data.get("volumes", {}).get(str(upload_mount), {}).get("name")
     check(volume_name == expected_uploads, "Release would use a different encrypted uploads volume")
     api, worker = (services[key]["environment"] for key in ("api", "worker"))
-    check(api.get("TAMREEDY_RELEASE") == worker.get("TAMREEDY_RELEASE") == "3.1.0-rc.3",
-          "API/Worker release version differs from RC3")
+    check(api.get("TAMREEDY_RELEASE") == worker.get("TAMREEDY_RELEASE") == RELEASE_VERSION,
+          "API/Worker release version differs from RC4")
+    check(api.get("ACCOUNTING_CURRENCY_CODE") == worker.get("ACCOUNTING_CURRENCY_CODE") == OPERATIONAL_CURRENCY,
+          "Accounting currency differs from the supported operational cash currency")
     flags = ("LIVE_LOCATION_REDIS_ENABLED", "LOCATION_POSTGRES_FALLBACK_ENABLED", "SCHEDULED_VISITS_ENABLED",
              "OPEN_MARKETPLACE_ENABLED", "OPEN_DISPATCH_ENABLED", "GUARDIAN_NIGHT_POLICY_ENABLED",
              "GUARDIAN_ROUTING_ENABLED", "PUSH_ENABLED", "REALTIME_ENABLED", "VOICE_ENABLED")
@@ -153,12 +158,20 @@ def verify_response(path, response):
         checks = response.get("checks", {})
         check(response.get("status") == "ready", "Readiness report is not ready")
         check(all(key in checks for key in ("worker", "push", "outbox", "migrations")), "Readiness evidence incomplete")
-        check(checks["worker"].get("ok") is True and checks["worker"].get("version") == "3.1.0-rc.3",
+        check(checks["worker"].get("ok") is True and checks["worker"].get("version") == RELEASE_VERSION,
               "Worker readiness or release does not match")
+        check(checks.get("accountingCurrency", {}).get("ok") is True, "Accounting currency is not ready")
+        for service in ("push", "realtime", "voice"):
+            state = checks.get(service, {})
+            check(state.get("status") in ("CONFIGURED", "OPERATIONAL", "DEGRADED", "UNKNOWN", "DISABLED"),
+                  "Readiness status is missing or invalid")
+            if state.get("required"):
+                check(state["status"] in ("CONFIGURED", "OPERATIONAL"), "Required service is unavailable")
     elif path == "/v1/capabilities":
         check(isinstance(response.get("ordersAccepting"), bool), "Capabilities response missing order state")
+        check(response.get("operationalCurrencyCode") == OPERATIONAL_CURRENCY, "Capabilities currency mismatch")
     else:
-        check(response.get("status") == "ok" and response.get("version") == "3.1.0-rc.3",
+        check(response.get("status") == "ok" and response.get("version") == RELEASE_VERSION,
               "API liveness or release does not match")
 
 

@@ -1,7 +1,7 @@
 import { closeLocationReader } from './live-location.js';
 import { randomUUID } from 'node:crypto';
 import { missingMigrations } from '../../../packages/backend-policy/schema.mjs';
-import { featureCapabilities, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
+import { featureCapabilities, RELEASE_VERSION, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
 import { closeNightIneligibleOffers, nightPolicyEnabled } from './night-safety.js';
 import pg from 'pg';
 import { readFileSync } from 'node:fs';
@@ -116,7 +116,7 @@ async function runWorker(): Promise<void> {
         push_last_error_at=excluded.push_last_error_at,realtime_operational=excluded.realtime_operational,
         realtime_last_success_at=excluded.realtime_last_success_at,realtime_last_error_at=excluded.realtime_last_error_at,
         dispatch_last_success_at=excluded.dispatch_last_success_at,dispatch_last_error_at=excluded.dispatch_last_error_at`,
-      [workerId, process.env.TAMREEDY_RELEASE ?? '3.1.0-rc.3', runtimeConfigFingerprint(features), !!fcm,
+      [workerId, process.env.TAMREEDY_RELEASE ?? RELEASE_VERSION, runtimeConfigFingerprint(features), !!fcm,
        operational('push'), loopState.push.success, loopState.push.error,
        operational('realtime'), loopState.realtime.success, loopState.realtime.error,
        loopState.dispatch.success, loopState.dispatch.error]);

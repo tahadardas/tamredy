@@ -1,6 +1,7 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { DbService } from '../db/db.service.js';
+import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
 import { featureCapabilities, bookingCapabilityError, ordersState } from '../../../../packages/backend-policy/capabilities.mjs';
 
 @Injectable()
@@ -15,7 +16,7 @@ export class FeatureCapabilitiesService {
       console.error(JSON.stringify({event:'capabilities.unavailable', code:'ORDERS_SETTINGS_UNAVAILABLE'}));
     }
     const features = featureCapabilities();
-    return {...features, ordersAccepting: orders.accepting, ordersStatus: orders.status,
+    return {...features, operationalCurrencyCode:CASH_CURRENCY_CODE, ordersAccepting: orders.accepting, ordersStatus: orders.status,
       pausedMessage: orders.pausedMessage, serverTime: new Date().toISOString(),
       features: Object.fromEntries(Object.entries(features).map(([key, enabled]) => [key, {
         configured: key === 'liveLocationRedisEnabled' ? Boolean(process.env.REDIS_URL) : enabled,

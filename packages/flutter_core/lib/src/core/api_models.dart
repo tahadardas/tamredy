@@ -31,6 +31,11 @@ enum SessionInitState {
 
 /// Server runtime capabilities exposed via `/v1/capabilities` (BUG-047).
 class ServerCapabilities {
+  final String? operationalCurrencyCode;
+  final bool locationPostgresFallbackEnabled;
+  final bool realtimeEnabled;
+  final bool pushEnabled;
+  final bool voiceEnabled;
   final bool scheduledVisitsEnabled;
   final bool openMarketplaceEnabled;
   final bool openDispatchEnabled;
@@ -41,6 +46,11 @@ class ServerCapabilities {
   final String? pausedMessage;
 
   const ServerCapabilities({
+    this.operationalCurrencyCode,
+    this.locationPostgresFallbackEnabled = false,
+    this.realtimeEnabled = false,
+    this.pushEnabled = false,
+    this.voiceEnabled = false,
     this.scheduledVisitsEnabled = false,
     this.openMarketplaceEnabled = false,
     this.openDispatchEnabled = false,
@@ -52,6 +62,11 @@ class ServerCapabilities {
   });
 
   factory ServerCapabilities.fromJson(Map<String, dynamic> j) => ServerCapabilities(
+    operationalCurrencyCode: j['operationalCurrencyCode']?.toString(),
+    locationPostgresFallbackEnabled: j['locationPostgresFallbackEnabled'] == true,
+    realtimeEnabled: j['realtimeEnabled'] == true,
+    pushEnabled: j['pushEnabled'] == true,
+    voiceEnabled: j['voiceEnabled'] == true,
     scheduledVisitsEnabled: j['scheduledVisitsEnabled'] == true,
     openMarketplaceEnabled: j['openMarketplaceEnabled'] == true,
     openDispatchEnabled: j['openDispatchEnabled'] == true,

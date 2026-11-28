@@ -206,6 +206,7 @@ export interface CallSessionResponse {
 }
 
 export interface ServerCapabilitiesResponse {
+  operationalCurrencyCode: string;
   scheduledVisitsEnabled: boolean;
   openMarketplaceEnabled: boolean;
   openDispatchEnabled: boolean;
