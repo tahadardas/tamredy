@@ -176,7 +176,6 @@ test('Tamreedy 3.1 Backend Surgical Verification (BUG-001..048 subset on PGlite)
     await pg.query(`INSERT INTO nurse_skills(nurse_id,service_id,approved) VALUES ($1,$2,true)`, [nid, svc]);
     await pg.query(`INSERT INTO nurse_locations(nurse_id,location,accuracy_m,recorded_at,captured_at,received_at,sequence_number,session_id,location_source) VALUES ($1,0,15,now(),now(),now(),1,$2,'GPS')`, [nid, dsId]);
     if (i < 19) {
-      await pg.query(`INSERT INTO nurse_financial_accounts(nurse_id,financial_model,credit_limit,prepaid_balance) VALUES ($1,'RECEIVABLES',100000,0)`, [nid]);
       await pg.query(`INSERT INTO nurse_financial_currency_accounts(nurse_id,currency_code,financial_model,credit_limit) VALUES($1,'SYP_NEW','RECEIVABLES',100000)`, [nid]);
     }
     const offId = (await pg.query(`INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at) VALUES ($1,$2,1,now()+interval '1 minute') RETURNING id`, [instantReq.id, nid])).rows[0].id;
@@ -192,7 +191,7 @@ test('Tamreedy 3.1 Backend Surgical Verification (BUG-001..048 subset on PGlite)
   // BUG-011: Nurse 19 (no financial account) MUST fail even if accepting first
   await assert.rejects(
     dispatchSvc.accept(nurseUsers[19].userId, nurseUsers[19].offerId),
-    (e) => e?.getResponse?.().code === 'NURSE_FINANCIAL_ACCOUNT_REQUIRED',
+    (e) => e?.getResponse?.().code === 'FINANCIAL_SETUP_REQUIRED',
   );
 
   // Concurrent race across remaining 19 nurses: ONLY ONE succeeds, rest conflict!

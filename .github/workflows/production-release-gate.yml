@@ -64,6 +64,13 @@ jobs:
         env:
           RUN_RC2_SOCKET_LOAD: 'true'
         run: pnpm exec node --test apps/api/tests/rc2-socket-load.integration.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tamreedy-rc4-backend-evidence
+          path: |
+            backend-results.txt
+            docs/rc2-evidence/socket-load-500.json
   flutter:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
     runs-on: ubuntu-latest

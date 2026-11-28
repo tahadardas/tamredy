@@ -32,7 +32,7 @@ export class RequestRecordService {
         ORDER BY a.accepted_at,a.id`,[request])).rows;
       const events = (await client.query(`SELECT id::text,event_type,occurred_at FROM request_events
         WHERE request_id=$1 AND event_type IN ('request.created','request.assigned','request.cancelled',
-          'request.unfulfilled','request.schedule_released','visit.depart','visit.arrive','visit.start',
+          'request.unfulfilled','request.schedule_released','visit.depart','visit.departure_blocked','visit.arrive','visit.start',
           'visit.complete','visit.interrupted','payment.partial','payment.paid')
         ORDER BY request_events.id DESC LIMIT 100`,[request])).rows.reverse();
       await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id)

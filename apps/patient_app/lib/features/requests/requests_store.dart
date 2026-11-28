@@ -18,6 +18,7 @@ class RequestsStore extends ChangeNotifier {
       'marketplace.proposal.created',
       'marketplace.proposal.withdrawn',
       'visit.depart',
+      'visit.departure_blocked',
       'visit.arrive',
       'visit.start',
       'visit.complete',

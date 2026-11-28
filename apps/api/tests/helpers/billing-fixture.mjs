@@ -9,10 +9,12 @@ export async function migrateBillingFixtures(pg) {
   await pg.exec('CREATE EXTENSION IF NOT EXISTS pgcrypto');
   const folder=new URL('../../../../infra/db/migrations/',import.meta.url);
   for(const file of ['042_competitive_expansion_catalog_and_items','045_health_records_and_clinical_observations',
-    '047_financial_ledger_and_multi_model','055_financial_source_of_truth','065_financial_commission_snapshot_and_backfill','071_rc2_currency_accounts']) {
+    '047_financial_ledger_and_multi_model','055_financial_source_of_truth','065_financial_commission_snapshot_and_backfill','071_rc2_currency_accounts',
+    '080_rc3_financial_accounts','081_rc3_commission_policy','086_rc4_operational_financial_eligibility','087_rc4_legacy_financial_reconciliation']) {
     await pg.exec(readFileSync(new URL(file+'.sql',folder),'utf8'));
   }
-  await pg.exec(`ALTER TABLE request_assignments
+  await pg.exec(`ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'INSTANT';
+    ALTER TABLE request_assignments
     ADD COLUMN planned_start_at timestamptz,
     ADD COLUMN planned_end_at timestamptz,
     ADD COLUMN service_duration_minutes integer,

@@ -57,7 +57,9 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
   const eligibility=new NurseEligibilityEngine(db);
   const ledger=new LedgerService();
   const billing=new BillingService(ledger,new DuesService(),new ReferralService());
-  const dispatch=new DispatchService(db,eligibility,new AssignmentOrchestrator(eligibility),billing,new FeesService(),{configured:false});
+  const {LiveLocationReadService}=await import('../dist/live-location/live-location-read.service.js');
+  const locationReader=new LiveLocationReadService(db,{active:false,connection:null});
+  const dispatch=new DispatchService(db,eligibility,new AssignmentOrchestrator(eligibility),billing,new FeesService(),{configured:false},locationReader);
   const input={beneficiaryId:beneficiary.id,items:[{serviceId:service,quantity:1},{serviceId:service,quantity:1}],
     latitude:33.51,longitude:36.29,locationSource:'MANUAL_PIN',addressText:'دمشق، المزة',nonEmergencyConfirmed:true};
   const request=await requests.create(patient,input,tag);
@@ -127,7 +129,7 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
   assert.deepEqual(reconciled,{total_amount:'2000.00',paid_amount:'2000.00',receipts:3});
   assert.equal((await q('SELECT count(*)::int AS count FROM financial_unbalanced_transactions')).rows[0].count,0);
   const nursePosition=await new DuesService().balance(db,winner.nurse,'SYP_NEW');
-  assert.equal(nursePosition.balance,400);
+  assert.equal(nursePosition.balance,'400.00');
   await assert.rejects(q(`UPDATE financial_ledger_entries SET debit_amount=10
     WHERE transaction_id IN (SELECT transaction_id FROM cash_collections WHERE visit_id=
       (SELECT visit_id FROM invoices WHERE request_id=$1))`,[request.id]),{code:'55000'});
@@ -164,6 +166,13 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
   await q(`UPDATE nurse_financial_currency_accounts SET credit_limit=399 WHERE nurse_id=$1 AND currency_code='SYP_NEW'`,[other.nurse]);
   let assessment=await eligibility.evaluate(other.nurse,financial.id,{context:'ASSIGN'});
   assert.ok(assessment.reasons.some(reason=>reason.code==='FINANCIAL_LIMIT_REACHED'));
+  assert.ok(assessment.reasons.some(reason=>reason.code==='LEGACY_RECONCILIATION_REQUIRED'));
+  const {NurseFinancialAccountService}=await import('../dist/nurses/nurse-financial-account.service.js');
+  const finance=new NurseFinancialAccountService();
+  const oldAccount=(await q("SELECT version FROM nurse_financial_currency_accounts WHERE nurse_id=$1 AND currency_code='SYP_NEW'",[other.nurse])).rows[0];
+  await db.transaction(client=>finance.reconcileLegacyAccount(client,other.nurse,administrator,{
+    currencyCode:'SYP_NEW',expectedVersion:oldAccount.version,evidenceReference:'legacy-zero-approval-'+tag,
+  }));
   await q("UPDATE nurse_financial_currency_accounts SET financial_model='PREPAID',prepaid_balance=399 WHERE nurse_id=$1 AND currency_code='SYP_NEW'",[other.nurse]);
   assessment=await eligibility.evaluate(other.nurse,financial.id,{context:'ASSIGN'});
   assert.ok(assessment.reasons.some(reason=>reason.code==='INSUFFICIENT_PREPAID_BALANCE'));

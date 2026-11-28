@@ -129,11 +129,18 @@ test('RC2 backend SQL contracts on isolated PostgreSQL emulator (no real lock/Po
   await t.test('RC2-015 legacy account cannot fund a currency-specific assignment',async()=>{
     await pg.query(`INSERT INTO nurse_financial_accounts(nurse_id,financial_model,credit_limit,prepaid_balance) VALUES($1,'PREPAID',0,5000)`,[nurse]);
     const result=await engine.evaluate(nurse,instant,{context:'ASSIGN'});
-    assert.ok(result.reasons.some(r=>r.code==='NURSE_FINANCIAL_ACCOUNT_REQUIRED'));
+    assert.ok(result.reasons.some(r=>r.code==='FINANCIAL_SETUP_REQUIRED'));
+    assert.ok(result.reasons.some(r=>r.code==='LEGACY_RECONCILIATION_REQUIRED'));
     const legacy=(await pg.query('SELECT * FROM nurse_financial_accounts WHERE nurse_id=$1',[nurse])).rows[0];
     assert.equal(Number(legacy.prepaid_balance),5000);assert.equal(legacy.reconciliation_required,true);
   });
   const account=(await pg.query(`INSERT INTO nurse_financial_currency_accounts(nurse_id,currency_code,financial_model,credit_limit,prepaid_balance) VALUES($1,'SYP_NEW','HYBRID',1000,1000) RETURNING id`,[nurse])).rows[0].id;
+  await t.test('RC4 pending legacy reconciliation blocks even with a separate funded account',async()=>{
+    const result=await engine.evaluate(nurse,instant,{context:'ASSIGN'});
+    assert.ok(result.reasons.some(r=>r.code==='LEGACY_RECONCILIATION_REQUIRED'));
+  });
+  // Subsequent cases use a synthetic already-reconciled account.
+  await pg.query('UPDATE nurse_financial_accounts SET reconciliation_required=false WHERE nurse_id=$1',[nurse]);
   await t.test('RC2-022 policy accepts fresh qualified matching-currency nurse',async()=>{
     assert.deepEqual(await engine.evaluate(nurse,instant,{context:'ASSIGN'}),{eligible:true,reasons:[]});
   });

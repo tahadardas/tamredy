@@ -25,7 +25,7 @@ export async function loadCurrencyPositions(q: Q, nurseId: string) {
       OR coalesce(h.credit,0)>a.credit_limit) AS credit_limit_exceeded,
     CASE WHEN a.financial_model='PREPAID' THEN '0' ELSE
       greatest(0,a.credit_limit-greatest(0,l.cash_held-l.nurse_payable)-coalesce(h.credit,0))::text END AS available_credit,
-    nurse_financial_account_reasons($1,coalesce(a.currency_code,l.currency)) AS reason_codes
+    nurse_financial_account_reasons($1::uuid,coalesce(a.currency_code,l.currency)) AS reason_codes
   FROM accounts a FULL JOIN ledger l ON l.currency=a.currency_code
   LEFT JOIN LATERAL (
     SELECT sum(prepaid_amount) AS prepaid,sum(credit_amount) AS credit

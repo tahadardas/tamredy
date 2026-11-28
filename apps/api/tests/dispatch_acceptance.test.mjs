@@ -63,7 +63,7 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
     INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,location_source,address_text,
       price_amount,currency_code,commission_bps,search_started_at,search_expires_at,search_radius_meters,
       search_max_heartbeat_seconds,search_max_location_seconds,search_max_accuracy_meters)
-    SELECT b.owner_user_id,b.id,s.id,0,'MANUAL_PIN','دمشق',100,'SYP',2000,now()-interval '1 minute',
+    SELECT b.owner_user_id,b.id,s.id,0,'MANUAL_PIN','دمشق',100,'SYP_NEW',2000,now()-interval '1 minute',
     now()+interval '1 minute',3000,60,120,100 FROM beneficiaries b CROSS JOIN services s WHERE s.code='TEST';
     INSERT INTO care_request_items(request_id,service_id,unit_price)
       SELECT id,service_id,price_amount FROM care_requests;

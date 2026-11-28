@@ -322,6 +322,7 @@ class TypedCareRequest {
   final List<TypedCareRequestItem> items;
   final List<String> allowedActions;
   final bool hasFullDetail;
+  final bool departureReviewRequired;
 
   const TypedCareRequest({
     required this.id,
@@ -356,6 +357,7 @@ class TypedCareRequest {
     this.items = const [],
     this.allowedActions = const [],
     this.hasFullDetail = false,
+    this.departureReviewRequired = false,
   });
 
   bool get isTerminal => const {'COMPLETED', 'CANCELLED', 'EXPIRED'}.contains(status);
@@ -426,6 +428,7 @@ class TypedCareRequest {
           : (items.isNotEmpty ? items : incoming.items),
       allowedActions: incoming.allowedActions.isNotEmpty ? incoming.allowedActions : allowedActions,
       hasFullDetail: hasFullDetail || incoming.hasFullDetail,
+      departureReviewRequired: incomingWinsDetail ? incoming.departureReviewRequired : departureReviewRequired,
     );
   }
 
@@ -477,6 +480,7 @@ class TypedCareRequest {
           ? (j['allowedActions'] as List).map((e) => e.toString()).toList()
           : const [],
       hasFullDetail: hasRichFields,
+      departureReviewRequired: j['departure_review_required'] == true,
     );
   }
 }

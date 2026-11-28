@@ -247,6 +247,9 @@ export class RequestsService {
        s.title_ar AS service_title, b.display_name AS beneficiary_name,
        sv.appointment_at AS scheduled_at,
        a.id AS assignment_id, a.nurse_id AS assigned_nurse_id,
+       cr.status='ASSIGNED' AND EXISTS (SELECT 1 FROM request_events evt
+         WHERE evt.request_id=cr.id AND evt.event_type='visit.departure_blocked'
+           AND evt.payload->>'assignmentId'=a.id::text) AS departure_review_required,
        CASE WHEN cr.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','COMPLETED') THEN u.display_name END AS nurse_name,
        (SELECT count(*)::int FROM marketplace_proposals mp WHERE mp.request_id = cr.id AND mp.status = 'PENDING' AND mp.expires_at > now()) AS active_proposals_count
        FROM care_requests cr

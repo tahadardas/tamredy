@@ -85,13 +85,11 @@ export class NurseFinancialAccountService {
 
   async listAccounts(q: Q,nurseId:string) {
     if (!(await q.query('SELECT id FROM nurses WHERE id=$1',[nurseId])).rowCount) missing();
-    const [accounts,legacy,operationalAccount] = await Promise.all([
-      loadCurrencyPositions(q,nurseId),
-      q.query(`SELECT l.reconciliation_required,l.prepaid_balance,l.reserved_balance,
+    const accounts = await loadCurrencyPositions(q,nurseId);
+    const legacy = await q.query(`SELECT l.reconciliation_required,l.prepaid_balance,l.reserved_balance,
         rc.currency_code,rc.evidence_reference,rc.reconciled_at FROM nurse_financial_accounts l
-        LEFT JOIN nurse_legacy_financial_reconciliations rc ON rc.nurse_id=l.nurse_id WHERE l.nurse_id=$1`,[nurseId]),
-      this.accountStatus(q,nurseId),
-    ]);
+        LEFT JOIN nurse_legacy_financial_reconciliations rc ON rc.nurse_id=l.nurse_id WHERE l.nurse_id=$1`,[nurseId]);
+    const operationalAccount = await this.accountStatus(q,nurseId);
     return {
       items:accounts.filter(row => row.id !== null),
       legacy:legacy.rows[0] ?? null,

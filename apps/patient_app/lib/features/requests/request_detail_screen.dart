@@ -151,6 +151,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                   ],
                 ),
               ),
+              if (req.status == 'ASSIGNED' && req.departureReviewRequired)
+                const NoticeBox('تعذّر بدء التوجه. تواصل مع الدعم لمراجعة إسناد الموعد.'),
               if (req.items.isNotEmpty)
                 TamCard(
                   child: Column(

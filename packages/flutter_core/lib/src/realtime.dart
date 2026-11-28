@@ -41,6 +41,8 @@ const liveEvents = [
   'visit.start',
   'visit.complete',
   'visit.departure_delayed',
+  'visit.departure_blocked',
+  'financial.eligibility_changed',
   'payment.updated',
   'payment.partially_paid',
   'payment.partial',

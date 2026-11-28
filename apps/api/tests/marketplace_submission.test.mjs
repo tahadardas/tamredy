@@ -38,7 +38,7 @@ test('submitting readiness commits the offer and patient event using the product
   await db.query('INSERT INTO nurse_skills(nurse_id,service_id,approved) VALUES($1,$2,true)',[nurse,service]);
   const request = async status => (await db.query(`INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,location_source,
     address_text,price_amount,currency_code,commission_bps,status,open_expires_at)
-    VALUES($1,$2,$3,'33,36','MANUAL_PIN','دمشق',100,'SYP',2000,$4,now()+interval '1 hour') RETURNING id`,
+    VALUES($1,$2,$3,'33,36','MANUAL_PIN','دمشق',100,'SYP_NEW',2000,$4,now()+interval '1 hour') RETURNING id`,
   [patient,beneficiary,service,status])).rows[0].id;
   const open = await request('OPEN_FOR_PROPOSALS');
   await db.query('INSERT INTO care_request_items(request_id,service_id,unit_price,expected_minutes) VALUES($1,$2,100,45)',[open,service]);

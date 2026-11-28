@@ -104,6 +104,14 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   await request(financialPath+'/USD','PATCH',{expectedVersion:usd.version,financialModel:'PREPAID',
     creditLimit:'0',administrativelyRestricted:true,restrictionReason:'حظر اختباري'},200);
   assert.equal((await read()).operationalAccount.blocked,false);
+  await q(`INSERT INTO nurse_financial_accounts(nurse_id,financial_model) VALUES($1,'RECEIVABLES')`,[nurse]);
+  const pendingLegacy=await read();
+  assert.ok(pendingLegacy.operationalAccount.reasonCodes.includes('LEGACY_RECONCILIATION_REQUIRED'));
+  await request('/v1/nurse/me/availability','PUT',{availability:'AVAILABLE'},409,token);
+  await request('/v1/admin/nurses/'+nurse+'/financial-reconciliation','POST',{
+    currencyCode:'SYP_NEW',expectedVersion:initial.version,evidenceReference:'مستند صفر اختباري '+tag,
+  },201);
+  assert.equal((await read()).operationalAccount.blocked,false);
   const patient=(await q(`INSERT INTO users(phone_e164,role) VALUES($1,'PATIENT') RETURNING id`,[phone(4)])).rows[0].id;
   const beneficiary=(await q(`INSERT INTO beneficiaries(owner_user_id,display_name,consent_status)
     VALUES($1,'مستفيد اختباري','GRANTED') RETURNING id`,[patient])).rows[0].id;
@@ -152,14 +160,14 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   const ledgerPosition=(await read()).items.find(a=>a.currency_code==='SYP_NEW');
   assert.equal(ledgerPosition.settlement_required,true);
   const settlePath='/v1/admin/dues/'+nurse+'/settle';
-  const settlement={currencyCode:'SYP_NEW',direction:'FROM_NURSE',amount:100};
+  const settlement={currencyCode:'SYP_NEW',direction:'FROM_NURSE',amount:110};
   const key=randomUUID();
   await request(settlePath,'POST',{...settlement,amount:151},409);
   await request(settlePath,'POST',settlement,201,bearer(admin),key);
   await request(settlePath,'POST',settlement,201,bearer(admin),key);
   const positions=(await read()).items;
   const primary=positions.find(a=>a.currency_code==='SYP_NEW'),secondary=positions.find(a=>a.currency_code==='USD');
-  assert.equal(primary.balance,'50.00');
+  assert.equal(primary.balance,'40.00');
   assert.equal(primary.settlement_required,false);
   assert.equal(Number(primary.reserved_balance),Math.round(Number(price)/4));
   assert.equal(primary.prepaid_balance,'0.00');
@@ -177,19 +185,66 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   await request(visit+'/start','POST',undefined,201,token);
   const items=(await q('SELECT id,quantity FROM care_request_items WHERE request_id=$1',[order])).rows;
   for (const item of items) await request('/v1/nurse/requests/'+order+'/items/'+item.id+'/outcome','POST',
-    {status:'COMPLETED',performedQuantity:item.quantity},201,token);
+    {status:'COMPLETED',performedQuantity:item.quantity,actualMinutes:1,note:'تم تنفيذ الإجراء الاصطناعي'},201,token);
   await request('/v1/visits/'+order+'/clinical-notes','POST',{clinicalNotes:'ملاحظات زيارة اصطناعية موثقة'},201,token);
   const completed=await request(visit+'/complete','POST',undefined,201,token);
   assert.equal(completed.status,'COMPLETED');
   const invoice=(await q('SELECT total_amount,tip_amount FROM invoices WHERE request_id=$1',[order])).rows[0];
   const payable=Number(invoice.total_amount)+Number(invoice.tip_amount);
-  assert.ok(payable>1);
+  assert.ok(payable>2);
+  const collectedPosition=Number((await read()).items.find(item=>item.currency_code==='SYP_NEW').balance);
+  const toThreshold=99-collectedPosition;
+  assert.ok(toThreshold>0);
+  await db.transaction(async c=>{
+    await ledger.postTransaction(c,{transactionType:'TEST_CASH_POSITION',referenceType:'NURSE',referenceId:nurse,
+      idempotencyKey:'rc4-partial-threshold:'+tag,currencyCode:'SYP_NEW',legs:[
+        {accountId:'CASH_HELD_BY_NURSE:'+nurse,debitAmount:toThreshold,creditAmount:0},
+        {accountId:'CASH_CLEARING',debitAmount:0,creditAmount:toThreshold},
+      ]});
+    await c.query('SELECT recompute_nurse_financial_eligibility($1,$2)',[nurse,'SYP_NEW']);
+  });
+  assert.equal((await read()).operationalAccount.blocked,false);
   const cash='/v1/nurse/requests/'+order+'/collect';
   const partialKey=randomUUID();
-  const partial=await request(cash,'POST',{amount:1},201,token,partialKey);
+  const partial=await request(cash,'POST',{amount:2},201,token,partialKey);
   assert.equal(partial.status,'PARTIALLY_PAID');
-  assert.equal((await request(cash,'POST',{amount:1},201,token,partialKey)).replayed,true);
-  assert.equal((await request(cash,'POST',{amount:payable-1},201,token)).status,'PAID');
+  assert.equal((await read()).operationalAccount.blocked,true);
+  assert.equal((await request(cash,'POST',{amount:2},201,token,partialKey)).replayed,true);
+  const events=(await q(`SELECT payload FROM outbox_events WHERE aggregate_id=$1 AND event_type='financial.eligibility_changed'`,[nurse])).rows;
+  assert.equal(events.length,1);
+  assert.equal(events[0].payload.recipientUserId,nurseUser);
+  assert.equal((await request(cash,'POST',{amount:payable-2},201,token)).status,'PAID');
+  const finalOwed=Number((await read()).items.find(item=>item.currency_code==='SYP_NEW').balance);
+  await request(settlePath,'POST',{currencyCode:'SYP_NEW',direction:'FROM_NURSE',amount:finalOwed},201);
+  assert.equal((await read()).operationalAccount.blocked,false);
   const dashboard=await request('/v1/admin/dashboard','GET',undefined,200);
   assert.ok(Number(dashboard.cashCollectedByCurrency.SYP_NEW)>=payable);
+
+  // A previously approved scheduled assignment is rechecked on the day of travel.
+  const scheduled=(await q(`INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,
+    location_source,address_text,status,price_amount,currency_code,commission_bps,booking_mode)
+    VALUES($1,$2,$3,ST_SetSRID(ST_MakePoint(36.25,33.5),4326)::geography,'MANUAL_PIN',
+      'موعد اصطناعي','ASSIGNED',100,'SYP_NEW',2000,'SCHEDULED') RETURNING id`,[patient,beneficiary,service])).rows[0].id;
+  const reserved=(await q(`INSERT INTO request_assignments(request_id,nurse_id,status,planned_start_at,planned_end_at)
+    VALUES($1,$2,'RESERVED',now()+interval '5 minutes',now()+interval '35 minutes') RETURNING id`,[scheduled,nurse])).rows[0].id;
+  await q("UPDATE nurses SET work_status='RESERVED' WHERE id=$1",[nurse]);
+  await q(`INSERT INTO financial_reservations(account_id,nurse_id,reference_id,amount,prepaid_amount,credit_amount,currency_code,currency_account_id,status)
+    VALUES($1,$2,$3,20,0,20,'SYP_NEW',$4,'HELD')`,['NURSE_FINANCIAL:'+nurse+':SYP_NEW',nurse,scheduled,initial.id]);
+  const departure='/v1/nurse/assignments/'+reserved+'/depart';
+  await q("UPDATE nurse_credentials SET expires_at=now()-interval '1 day' WHERE nurse_id=$1",[nurse]);
+  const expired=await request(departure,'POST',undefined,409,token);
+  assert.equal(expired.code,'LICENSE_MISSING_OR_EXPIRED');
+  assert.equal(expired.recoveryAction,'CONTACT_SUPPORT_FOR_REASSIGNMENT');
+  await q("UPDATE nurse_credentials SET expires_at=now()+interval '1 day' WHERE nurse_id=$1",[nurse]);
+  process.env.GUARDIAN_NIGHT_POLICY_ENABLED='true';
+  await q(`INSERT INTO safety_visit_reviews(request_id,assessed_by,decision,basis,reference,effective_until)
+    VALUES($1,$2,'HOLD','REASSESSMENT','synthetic',now()+interval '1 hour')`,[scheduled,admin]);
+  const safety=await request(departure,'POST',undefined,409,token);
+  assert.equal(safety.code,'SAFETY_POLICY_RESTRICTED');
+  assert.equal((await request('/v1/requests/'+scheduled,'GET',undefined,200,bearer(patient))).departure_review_required,true);
+  await q(`INSERT INTO safety_visit_reviews(request_id,assessed_by,decision,basis,reference,effective_until)
+    VALUES($1,$2,'CLEAR','REASSESSMENT','synthetic-clear',now()+interval '1 hour')`,[scheduled,admin]);
+  process.env.GUARDIAN_NIGHT_POLICY_ENABLED='false';
+  assert.equal((await request(departure,'POST',undefined,201,token)).status,'EN_ROUTE');
+  assert.equal((await q('SELECT count(*)::int AS count FROM financial_reservations WHERE reference_id=$1',[scheduled])).rows[0].count,1);
 });

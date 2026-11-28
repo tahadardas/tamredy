@@ -92,7 +92,7 @@ test('readiness trusts fresh worker push status and detects flag drift without A
     delete process.env.FCM_SERVICE_ACCOUNT_FILE;
     delete process.env.FCM_SERVICE_ACCOUNT_JSON;
     assert.deepEqual((await probe().report()).checks.push,
-      {status:'CONFIGURED',configured:true,operational:null,required:true,lastSuccessAt:null,lastErrorAt:null});
+      {status:'CONFIGURED',configured:true,operational:null,required:true,deviceDelivery:'UNKNOWN',lastSuccessAt:null,lastErrorAt:null});
     for(const [state,code] of [
       [{push_configured:false},'FCM_NOT_CONFIGURED'],
       [{push_operational:false},'FCM_DEGRADED'],

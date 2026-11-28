@@ -27,14 +27,20 @@ export async function installRc2PolicyFixture(pg) {
   const folder=new URL('../../../../infra/db/migrations/',import.meta.url);
   const schedule=readFileSync(new URL('054_scheduling_reservations.sql',folder),'utf8');
   await pg.exec(schedule.slice(schedule.indexOf('CREATE OR REPLACE FUNCTION nurse_has_schedule_conflict')));
-  for (const name of ['071_rc2_currency_accounts','072_rc2_shared_eligibility']) {
-    if (!(await pg.query(`SELECT 1 FROM information_schema.tables WHERE table_name='nurse_financial_currency_accounts'`)).rows.length || name.startsWith('072'))
-      await pg.exec(readFileSync(new URL(name+'.sql',folder),'utf8'));
-  }
+  if (!(await pg.query("SELECT to_regclass('nurse_financial_currency_accounts') AS name")).rows[0].name)
+    await pg.exec(readFileSync(new URL('071_rc2_currency_accounts.sql',folder),'utf8'));
+  const coreInstalled = (await pg.query("SELECT to_regprocedure('nurse_financial_account_reasons(uuid,text)') IS NOT NULL AS installed")).rows[0].installed;
+  if (!coreInstalled) await pg.exec(readFileSync(new URL('072_rc2_shared_eligibility.sql',folder),'utf8'));
   // Synthetic test accounts receive explicit currency allocations, never a
   // production backfill of unproven legacy balances.
   await pg.exec(`INSERT INTO nurse_financial_currency_accounts(nurse_id,currency_code,financial_model,credit_limit,prepaid_balance)
     SELECT n.nurse_id,c.currency_code,n.financial_model,n.credit_limit,n.prepaid_balance
     FROM nurse_financial_accounts n CROSS JOIN (SELECT DISTINCT currency_code FROM care_requests) c
-    ON CONFLICT(nurse_id,currency_code) DO NOTHING`);
+    ON CONFLICT(nurse_id,currency_code) DO NOTHING;
+    UPDATE nurse_financial_accounts SET reconciliation_required=false`);
+  const core = coreInstalled ? [] : ['080_rc3_financial_accounts','081_rc3_commission_policy',
+    '086_rc4_operational_financial_eligibility','087_rc4_legacy_financial_reconciliation'];
+  for (const name of [...core,'088_rc4_scheduled_departure_eligibility','089_rc4_dispatch_commission_resolution']) {
+    await pg.exec(readFileSync(new URL(name+'.sql',folder),'utf8'));
+  }
 }

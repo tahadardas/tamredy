@@ -63,7 +63,9 @@ async function visit(patient, { minutes = 47, travel = 0, arrivedAt } = {}) {
   const req = await id(`INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,location_source,address_text,status,price_amount,currency_code,commission_bps,pricing,travel_distance_m)
     VALUES($1,$2,$3,'x','MANUAL_PIN','a','IN_SERVICE',1200,'SYP_NEW',2000,$4::jsonb,$5) RETURNING id`, [patient.u, patient.b, svc, JSON.stringify(snapshot), travel]);
   await pg.query(`UPDATE nurses SET work_status='IN_SERVICE' WHERE id=$1`, [nurseId]);
-  const asg = await id(`INSERT INTO request_assignments(request_id,nurse_id,status) VALUES($1,$2,'ACTIVE') RETURNING id`, [req, nurseId]);
+  const asg = await id(`INSERT INTO request_assignments(request_id,nurse_id,status,commission_policy_snapshot)
+    SELECT $1,$2,'ACTIVE',jsonb_build_object('appliedCommissionBps',applied_bps)
+    FROM resolve_nurse_commission($2,2000,1200) RETURNING id`, [req, nurseId]);
   await pg.query('INSERT INTO visits(assignment_id) VALUES($1)',[asg]);
   await recordExecution(db,{requestId:req,beneficiaryId:patient.b,nurseUserId:nurseU,serviceId:svc,minutes,visitTime:arrivedAt});
   await dispatch.transition(nurseU, asg, 'complete');
@@ -151,12 +153,13 @@ test('company dues: what the nurse owes from cash, settlements, and the stop-rec
   assert.ok(Number(d0.balance) > 0 && d0.visits >= 1);
   const positions = await new (await import('../dist/nurses/nurse-me.controller.js')).NurseMeController(db,undefined,dues).duesView(N);
   const mine = positions.balancesByCurrency.find(position=>position.currencyCode==='SYP_NEW');
-  assert.equal(mine.balance, Number(d0.balance));
+  assert.equal(Number(mine.balance), Number(d0.balance));
   // limit below the balance -> the nurse cannot go AVAILABLE until she settles with the company
   await pg.query("UPDATE nurse_financial_currency_accounts SET credit_limit=100 WHERE nurse_id=$1 AND currency_code='SYP_NEW'",[nurseId]);
+  await dues.enforce(db,nurseId,'SYP_NEW');
   await assert.rejects(nursesSvc.availability(nurseU, { availability: 'AVAILABLE' }), code('SETTLEMENT_REQUIRED'));
   const after = await adminFees.settle(A,nurseId,{currencyCode:'SYP_NEW',direction:'FROM_NURSE',amount:mine.balance,note:'استلام نقدي'},'full-settlement');
-  assert.equal(after.balance, 0);
+  assert.equal(Number(after.balance), 0);
   assert.equal((await nursesSvc.availability(nurseU, { availability: 'AVAILABLE' })).availabilityIntent, 'AVAILABLE'); // allowed again after settling
 });
 
