@@ -29,6 +29,8 @@ interface AssignInput {
 }
 
 export interface AssignmentOutcome {
+  commissionEstimate: {currencyCode:string;estimatedCommission:string;estimatedNurseShare:string;
+    baseCommissionBps:number;appliedCommissionBps:number;commissionPolicyVersion:string|null};
   assignmentId: string;
   requestId: string;
   nurseId: string;
@@ -53,7 +55,8 @@ export class AssignmentOrchestrator {
     const currencyCode = input.request.currency_code;
     if (!currencyCode) conflict('CURRENCY_CODE_REQUIRED');
     assertCashCurrency(currencyCode);
-    const policy = (await client.query(`SELECT * FROM resolve_nurse_commission($1,$2,$3)`,
+    const policy = (await client.query(`SELECT *,($3::numeric-reservation_amount)::text AS estimated_nurse_share
+      FROM resolve_nurse_commission($1,$2,$3)`,
       [input.nurseId,input.request.commission_bps,input.request.price_amount])).rows[0];
     if (!policy) conflict('COMMISSION_POLICY_UNAVAILABLE');
     const estimated = toMinor(policy.reservation_amount);
@@ -94,6 +97,7 @@ export class AssignmentOrchestrator {
       tierPolicyVersion:policy.tier_policy_signature,
       currencyCode,
       reservationAmount:fromMinor(estimated),
+      estimatedNurseShare:policy.estimated_nurse_share,
       pricingSnapshotVersion:input.request.version,
     };
 
@@ -164,6 +168,9 @@ export class AssignmentOrchestrator {
     );
     await client.query('DELETE FROM dispatch_jobs WHERE request_id=$1', [input.request.id]);
 
-    return { assignmentId, requestId: input.request.id, nurseId: input.nurseId, status: 'ASSIGNED' };
+    return { assignmentId, requestId: input.request.id, nurseId: input.nurseId, status: 'ASSIGNED',
+      commissionEstimate: {currencyCode, estimatedCommission:commissionSnapshot.reservationAmount,
+        estimatedNurseShare:commissionSnapshot.estimatedNurseShare,baseCommissionBps:commissionSnapshot.baseCommissionBps,
+        appliedCommissionBps:commissionSnapshot.appliedCommissionBps,commissionPolicyVersion:commissionSnapshot.tierPolicyVersion} };
   }
 }

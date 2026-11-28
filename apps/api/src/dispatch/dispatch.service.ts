@@ -25,13 +25,29 @@ export class DispatchService {
 
   async offersForUser(userId: string) {
     const results = await this.db.query(`SELECT o.id,o.request_id,o.expires_at,o.wave_no,statement_timestamp() AS server_now,
-      s.title_ar,s.code AS service_code,s.expected_minutes,
+      s.title_ar,s.code AS service_code,coalesce(items.minutes,s.expected_minutes) AS expected_minutes,
       round(ST_Distance(nl.location,cr.location))::integer AS distance_m,
       cr.price_amount,cr.currency_code,cr.commission_bps,
-      round(cr.price_amount * (10000 - cr.commission_bps) / 10000)::integer AS nurse_share,
+      (cr.price_amount-policy.reservation_amount)::text AS nurse_share,
+      policy.base_bps AS "baseCommissionBps",policy.applied_bps AS "appliedCommissionBps",
+      policy.reservation_amount::text AS "estimatedCommission",
+      (cr.price_amount-policy.reservation_amount)::text AS "estimatedNurseShare",
+      cr.currency_code AS "currencyCode",policy.tier_policy_signature AS "commissionPolicyVersion",
+      coalesce(items.service_count,1) AS "serviceCount",coalesce(items.quantity,1) AS "totalQuantity",
+      coalesce(items.minutes,s.expected_minutes) AS "totalExpectedMinutes",
+      coalesce(items.summary,jsonb_build_array(jsonb_build_object(
+        'title',s.title_ar,'quantity',1,'expectedMinutes',s.expected_minutes))) AS "serviceItems",
       'ضمن نطاق الخدمة' AS area
       FROM request_offers o JOIN nurses n ON n.id=o.nurse_id
       JOIN care_requests cr ON cr.id=o.request_id JOIN services s ON s.id=cr.service_id
+      CROSS JOIN LATERAL resolve_nurse_commission(n.id,cr.commission_bps,cr.price_amount) policy
+      LEFT JOIN LATERAL (
+        SELECT count(*)::int AS service_count,sum(i.quantity)::int AS quantity,sum(i.expected_minutes)::int AS minutes,
+          jsonb_agg(jsonb_build_object('title',sku.title_ar,'quantity',i.quantity,
+            'expectedMinutes',i.expected_minutes) ORDER BY i.created_at,i.id) AS summary
+        FROM care_request_items i JOIN services sku ON sku.id=i.service_id WHERE i.request_id=cr.id
+        HAVING count(*)>0
+      ) items ON true
       LEFT JOIN nurse_locations nl ON nl.nurse_id=n.id
       WHERE n.user_id=$1 AND o.status='OPEN' AND o.expires_at>now() AND cr.status='OFFERING'
       ORDER BY o.expires_at LIMIT 20`,[userId]);
@@ -64,9 +80,17 @@ export class DispatchService {
         FROM request_offers WHERE id=$1 FOR UPDATE`,[offerId]);
       const offer=oo.rows[0];
       if (offer?.status === 'ACCEPTED') {
-        const existing = await c.query(`SELECT id FROM request_assignments
+        const existing = await c.query(`SELECT id,commission_policy_snapshot FROM request_assignments
           WHERE request_id=$1 AND nurse_id=$2 ORDER BY accepted_at DESC LIMIT 1`,[requestId,nurseId]);
-        if (existing.rowCount) return {assignmentId:existing.rows[0].id,requestId,status:request.status,replayed:true};
+        if (existing.rowCount) {
+          const snapshot = existing.rows[0].commission_policy_snapshot;
+          const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
+            currencyCode:snapshot.currencyCode,estimatedCommission:snapshot.reservationAmount,
+            estimatedNurseShare:snapshot.estimatedNurseShare,baseCommissionBps:snapshot.baseCommissionBps,
+            appliedCommissionBps:snapshot.appliedCommissionBps,commissionPolicyVersion:snapshot.tierPolicyVersion,
+          };
+          return {assignmentId:existing.rows[0].id,requestId,status:request.status,replayed:true,commissionEstimate};
+        }
       }
       if(request?.status !== 'OFFERING') conflict('REQUEST_ALREADY_ASSIGNED_OR_CLOSED');
       if(!offer || offer.status!=='OPEN' || !offer.unexpired) gone();
@@ -114,7 +138,7 @@ export class DispatchService {
           extra: { nurseId },
         })),
       ]);
-      return {assignmentId,requestId,status:'ASSIGNED',replayed:false};
+      return {assignmentId,requestId,status:'ASSIGNED',replayed:false,commissionEstimate:assigned.commissionEstimate};
     });
   }
 

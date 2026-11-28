@@ -139,6 +139,14 @@ class _IncomingOfferOverlayState extends State<IncomingOfferOverlay> {
                       textAlign: TextAlign.center,
                       style: aeroText(size: 14.5, color: Colors.white.withValues(alpha: 0.85)),
                     ),
+                    if (offer.serviceCount > 1 || offer.totalQuantity > 1)
+                      Text(
+                        offer.serviceItems.map((item) => '${item['title']} × ${item['quantity']}').join(' • '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: aeroText(size: 13, color: Colors.white),
+                      ),
                     const SizedBox(height: 20),
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -220,6 +228,8 @@ class _IncomingOfferOverlayState extends State<IncomingOfferOverlay> {
                               if (!context.mounted) return;
                               if (!accepted && offerStore.error != null) {
                                 TamToast.show(context, offerStore.error!, tone: TamToastTone.warning);
+                              } else if (accepted && offerStore.acceptedEstimate != null) {
+                                TamToast.show(context, 'حصتك المقدّرة عند تثبيت الإسناد ${offerStore.acceptedEstimate}');
                               }
                             },
                       child: Text(

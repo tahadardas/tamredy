@@ -25,6 +25,7 @@ class OfferStore extends ChangeNotifier {
   final Set<String> _closedOfferIds = {};
   Duration serverOffset = Duration.zero;
   Map<String, dynamic>? commitmentWarning;
+  String? acceptedEstimate;
   bool acting = false;
   String? _actingOfferId;
   bool muted = false;
@@ -47,6 +48,7 @@ class OfferStore extends ChangeNotifier {
     activeOffer = null;
     _actingOfferId = null;
     commitmentWarning = null;
+    acceptedEstimate = null;
     acting = false;
     muted = false;
     error = null;
@@ -223,6 +225,8 @@ class OfferStore extends ChangeNotifier {
     if (offer == null || acting) return false;
     OfferAlarm.cancelAll();
     acting = true;
+    final generation = _sessionGen;
+    acceptedEstimate = null;
     _actingOfferId = offer.offerId;
     error = null;
     notifyListeners();
@@ -239,6 +243,11 @@ class OfferStore extends ChangeNotifier {
       }
 
       final res = await api.post('/v1/nurse/offers/${offer.offerId}/accept', {});
+      if (generation != _sessionGen) return false;
+      final estimate = res['commissionEstimate'];
+      if (estimate is Map && estimate['estimatedNurseShare'] is String && estimate['currencyCode'] is String) {
+        acceptedEstimate = formatMoney(estimate['estimatedNurseShare'],currency:estimate['currencyCode']);
+      }
       final assignmentId = res['assignmentId']?.toString() ?? '';
       final requestId = res['requestId']?.toString() ?? offer.requestId;
       if (assignmentId.isEmpty) {
@@ -251,6 +260,7 @@ class OfferStore extends ChangeNotifier {
       onOfferAccepted(requestId, assignmentId);
       return true;
     } catch (e) {
+      if (generation != _sessionGen) return false;
       error = explainError(
         e,
         fallback: 'انتهت صلاحية العرض أو تم قبوله من ممرض آخر.',
@@ -262,9 +272,11 @@ class OfferStore extends ChangeNotifier {
       await fetchOpenOffers();
       return false;
     } finally {
-      _actingOfferId = null;
-      acting = false;
-      notifyListeners();
+      if (generation == _sessionGen) {
+        _actingOfferId = null;
+        acting = false;
+        notifyListeners();
+      }
     }
   }
 

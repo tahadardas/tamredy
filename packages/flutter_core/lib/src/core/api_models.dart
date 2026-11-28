@@ -590,7 +590,14 @@ class TypedNurseOffer {
   final String currencyCode;
   final MoneyAmount? exactNurseShare;
   String get formattedNurseShare => exactNurseShare?.formatted ??
-      (currencyCode.isEmpty ? '—' : formatMoney(nurseShare,currency:currencyCode));
+      (currencyCode.isEmpty || nurseShare < 0 ? '—' : formatMoney(nurseShare,currency:currencyCode));
+  final int serviceCount;
+  final int totalQuantity;
+  final List<Map<String, dynamic>> serviceItems;
+  final int? baseCommissionBps;
+  final int? appliedCommissionBps;
+  final MoneyAmount? estimatedCommission;
+  final String? commissionPolicyVersion;
   final int waveNo;
   final DateTime expiresAt;
   final DateTime serverNow;
@@ -606,6 +613,13 @@ class TypedNurseOffer {
     required this.nurseShare,
     this.currencyCode = 'SYP_NEW',
     this.exactNurseShare,
+    this.serviceCount = 1,
+    this.totalQuantity = 1,
+    this.serviceItems = const [],
+    this.baseCommissionBps,
+    this.appliedCommissionBps,
+    this.estimatedCommission,
+    this.commissionPolicyVersion,
     this.waveNo = 1,
     required this.expiresAt,
     required this.serverNow,
@@ -624,21 +638,28 @@ class TypedNurseOffer {
     final expiresAt = DateTime.tryParse('${j['expires_at'] ?? ''}') ??
         serverNow.add(const Duration(seconds: 30));
     final price = _moneyMajor(j['price_amount']);
-    final bps = (num.tryParse('${j['commission_bps'] ?? 2000}') ?? 2000).toInt();
-    final share = j['nurse_share'] != null
-        ? _moneyMajor(j['nurse_share'])
-        : ((BigInt.from(price) * BigInt.from(10000 - bps) + BigInt.from(5000)) ~/ BigInt.from(10000)).toInt();
+    final share = j['estimatedNurseShare'] ?? j['nurse_share'];
+    final currency = j['currencyCode'] ?? j['currency_code'];
+    final items = j['serviceItems'];
     return TypedNurseOffer(
       offerId: '${j['id'] ?? j['offerId'] ?? ''}',
       requestId: '${j['request_id'] ?? j['requestId'] ?? ''}',
       serviceTitle: '${j['title_ar'] ?? j['service_title'] ?? 'طلب تمريض'}',
       area: '${j['area'] ?? j['approximate_area'] ?? 'ضمن نطاق الخدمة'}',
       distanceMeters: (num.tryParse('${j['distance_m'] ?? 0}') ?? 0).round(),
-      expectedMinutes: (num.tryParse('${j['expected_minutes'] ?? 30}') ?? 30).toInt(),
+      expectedMinutes: int.tryParse('${j['totalExpectedMinutes'] ?? j['expected_minutes']}') ?? 30,
       priceAmount: price,
-      nurseShare: share,
-      currencyCode: '${j['currency_code'] ?? ''}',
-      exactNurseShare: _moneyField(j['nurse_share'],j['currency_code']),
+      nurseShare: share == null ? -1 : _moneyMajor(share),
+      currencyCode: '${currency ?? ''}',
+      exactNurseShare: _moneyField(share,currency),
+      serviceCount: int.tryParse('${j['serviceCount']}') ?? 1,
+      totalQuantity: int.tryParse('${j['totalQuantity']}') ?? 1,
+      serviceItems: items is List ? items.whereType<Map>()
+          .map((item) => Map<String,dynamic>.from(item)).toList(growable: false) : const [],
+      baseCommissionBps: int.tryParse('${j['baseCommissionBps']}'),
+      appliedCommissionBps: int.tryParse('${j['appliedCommissionBps']}'),
+      estimatedCommission: _moneyField(j['estimatedCommission'],currency),
+      commissionPolicyVersion: j['commissionPolicyVersion']?.toString(),
       waveNo: (num.tryParse('${j['wave_no'] ?? 1}') ?? 1).toInt(),
       expiresAt: expiresAt,
       serverNow: serverNow,
