@@ -28,5 +28,5 @@ export async function loadCurrencyPositions(q: Q, nurseId: string) {
   LEFT JOIN LATERAL (
     SELECT sum(prepaid_amount) AS prepaid,sum(credit_amount) AS credit
     FROM financial_reservations WHERE currency_account_id=a.id AND status='HELD'
-  ) h ON true ORDER BY currency_code`,[nurseId])).rows;
+  ) h ON true ORDER BY coalesce(a.currency_code,l.currency)`,[nurseId])).rows;
 }

@@ -102,12 +102,16 @@ class NurseSessionCoordinator extends ChangeNotifier {
         'call.signal',
         'location.ack',
         'location.rejected',
+        'financial.eligibility_changed',
         'pong',
       };
       if (!highFreqNonNotif.contains(ev.type)) {
         unreadNotifications.value = unreadNotifications.value + 1;
       }
-      if (ev.type.startsWith('safety.') && guardianEnabled) {
+      if (ev.type == 'financial.eligibility_changed') {
+        availability.syncNow();
+        finance.refresh();
+      } else if (ev.type.startsWith('safety.') && guardianEnabled) {
         if (ev.type == 'safety.event_changed') {
           guardian.refreshSos();
         } else {

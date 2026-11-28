@@ -229,6 +229,9 @@ export class BillingService {
     const remaining=Number(fromMinor(payable-paidMinor));
     const status = paidMinor === payable ? 'PAID' : 'PARTIALLY_PAID';
 
+    const previousPosition = (await client.query(`SELECT settlement_required
+      FROM nurse_financial_currency_accounts WHERE nurse_id=$1 AND currency_code=$2 FOR UPDATE`,
+    [row.nurse_id,row.currency_code])).rows[0];
     const transaction = await this.ledger.postTransaction(client, {
       transactionType: 'CASH_COLLECTION',referenceType: 'INVOICE',referenceId: row.id,
       idempotencyKey: `collection:${row.nurse_id}:${idempotencyKey}`,currencyCode: row.currency_code,
@@ -249,8 +252,16 @@ export class BillingService {
     await client.query(`UPDATE care_requests SET payment_status=$2,
       paid_at=CASE WHEN $2='PAID' THEN statement_timestamp() ELSE NULL END,version=version+1,updated_at=statement_timestamp()
       WHERE id=$1`, [requestId,status === 'PAID' ? 'PAID' : 'PARTIAL']);
+    const financiallyBlocked = await this.dues.enforce(client,row.nurse_id,row.currency_code);
+    if (previousPosition && financiallyBlocked !== previousPosition.settlement_required) {
+      const eventType = 'financial.eligibility_changed';
+      await client.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES($1,$2,$3::jsonb)`,
+        [eventType,row.nurse_id,JSON.stringify(buildNotificationPayload({
+          eventType, recipientUserId:nurseUserId, recipientRole:'NURSE', skipPush:true,
+          extra:{currencyCode:row.currency_code, blocked:financiallyBlocked},
+        }))]);
+    }
     if (status === 'PAID') {
-      await this.dues.enforce(client,row.nurse_id, row.currency_code);
       await this.referrals.rewardIfFirstPaid(client,row.requester_user_id);
     }
     await client.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
