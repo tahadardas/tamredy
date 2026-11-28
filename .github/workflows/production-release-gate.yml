@@ -149,3 +149,60 @@ jobs:
             ${{ runner.temp }}/rc4-transfer/RELEASE_MANIFEST.json
             ${{ runner.temp }}/rc4-transfer/SHA256SUMS.txt
           if-no-files-found: error
+  docker-smoke:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-docker]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POSTGRES_PASSWORD: isolated-postgres
+      REDIS_PASSWORD: isolated-redis
+      JWT_SECRET: synthetic-rc4-docker-fixture-only
+      DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      ALLOWED_ORIGINS: https://test.invalid
+      TURN_REALM: turn.test.invalid
+      TURN_EXTERNAL_IP: 192.0.2.1
+      TURN_SHARED_SECRET: synthetic-turn
+      TURN_TLS_DIR: /tmp/rc4-docker-turn
+      TURN_URLS: turns:turn.test.invalid:5349
+      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc4-docker-fcm.json
+      LIVE_LOCATION_REDIS_ENABLED: 'true'
+      LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
+      SCHEDULED_VISITS_ENABLED: 'true'
+      OPEN_MARKETPLACE_ENABLED: 'true'
+      OPEN_DISPATCH_ENABLED: 'true'
+      REALTIME_ENABLED: 'true'
+      PUSH_ENABLED: 'false'
+      VOICE_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.event.before || github.sha }}
+      - name: Build and start release containers on isolated Linux
+        run: |
+          set -euo pipefail
+          mkdir -p "$TURN_TLS_DIR"
+          printf '%s\n' '{}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
+          source_commit=$(git rev-parse HEAD)
+          tag="rc4-${source_commit:0:12}"
+          export "TAMREEDY_API_IMAGE=tamreedy-api:$tag"
+          export "TAMREEDY_WORKER_IMAGE=tamreedy-worker:$tag"
+          export "TAMREEDY_ADMIN_IMAGE=tamreedy-admin:$tag"
+          compose=(docker compose -p tamreedy -f infra/docker/docker-compose.prod.yml -f infra/docker/release/images.override.yml)
+          for service in migrate worker admin; do COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build "$service"; done
+          "${compose[@]}" up -d --wait db redis
+          "${compose[@]}" run --rm --no-deps migrate
+          "${compose[@]}" up -d --no-deps --no-build api worker admin
+          for route in /health /health/ready /v1/capabilities; do
+            curl -fsS --retry 24 --retry-all-errors --retry-delay 2 "http://127.0.0.1:3000$route" |
+              python3 infra/docker/release/release-checks.py response "$route"
+          done
+          curl -fsS --retry 10 --retry-all-errors http://127.0.0.1:8080/ > /dev/null
+          "${compose[@]}" exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping' | grep -qx PONG
+          "${compose[@]}" ps
+          printf 'Source %s\n' "$source_commit" > "$RUNNER_TEMP/rc4-docker.txt"
+          docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Os}}/{{.Architecture}}' \
+            "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/rc4-docker.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamreedy-rc4-docker-smoke-evidence
+          path: ${{ runner.temp }}/rc4-docker.txt
