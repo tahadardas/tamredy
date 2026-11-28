@@ -31,6 +31,10 @@ const { VoiceService } = await import('../dist/voice/voice.service.js');
 const { AppController } = await import('../dist/app.controller.js');
 const { requireActiveDeviceSession } = await import('../dist/auth/auth.guard.js');
 const { NurseMeController } = await import('../dist/nurses/nurse-me.controller.js');
+const { NursesService } = await import('../dist/nurses/nurses.service.js');
+const { cancelRequest } = await import('../dist/requests/cancellation.service.js');
+const { ClinicalApprovalService } = await import('../dist/clinical-approvals/clinical-approval.service.js');
+const { ClinicalApprovalRepository } = await import('../dist/clinical-approvals/clinical-approval.repository.js');
 
 async function buildPglite() {
   const pg = new PGlite({ extensions: { pgcrypto } });
@@ -319,4 +323,157 @@ test('Tamreedy 3.1 Backend Surgical Verification (BUG-001..048 subset on PGlite)
   });
   assert.equal(switched.bookingMode, 'OPEN');
   assert.equal(switched.status, 'OPEN_FOR_PROPOSALS');
+
+  // BUG-036: HTTP NursesService.location broadcasts tracking.updated to active patient
+  const emittedTracking = [];
+  const fakeGateway = {
+    async sendToUser(userId, event, data) {
+      emittedTracking.push({ userId, event, data });
+    },
+  };
+  const liveOkSvc = new LiveLocationService(
+    {
+      active: true,
+      async current() { return null; },
+      async update() {},
+      async claimPersistenceWindow() { return true; },
+    },
+    new LocationPersistenceService(db),
+    new LocationValidator(),
+    new TrackingAuthorizationService(db),
+    new OperationalMetricsService(),
+  );
+  const nursesSvc = new NursesService(db, liveOkSvc, new DuesService(), undefined, fakeGateway);
+  await nursesSvc.location(winNurse.userId, winNurse.sessionId, {
+    latitude: 33.50001,
+    longitude: 36.25001,
+    accuracyMeters: 12,
+    capturedAt: new Date().toISOString(),
+    sequenceNumber: 10,
+    sessionId: winNurse.sessionId,
+    locationSource: 'GPS',
+  });
+  assert.ok(
+    emittedTracking.some((e) =>
+      e.userId === pat &&
+      e.event === 'tracking.updated' &&
+      e.data?.recipientRole === 'PATIENT' &&
+      e.data?.targetApp === 'PATIENT_APP'),
+  );
+});
+
+test('Tamreedy 3.1 Extended Backend Integrity (BUG-013, 014, 019, 020, 024, 025)', async (t) => {
+  process.env.OPEN_DISPATCH_ENABLED = 'false';
+  const { pg, db } = await buildPglite();
+  t.after(() => pg.close());
+
+  const pat = (await pg.query(`INSERT INTO users(phone_e164,role,display_name) VALUES ('+963900000101','PATIENT','ليلى') RETURNING id`)).rows[0].id;
+  const admin = (await pg.query(`INSERT INTO users(phone_e164,role,display_name) VALUES ('+963900000102','ADMIN','مدير') RETURNING id`)).rows[0].id;
+  const ben = (await pg.query(`INSERT INTO beneficiaries(owner_user_id,display_name,consent_status) VALUES ($1,'ليلى','GRANTED') RETURNING id`, [pat])).rows[0].id;
+  const nurseU = (await pg.query(`INSERT INTO users(phone_e164,role,display_name) VALUES ('+963911009999','NURSE','ممرضة سارة') RETURNING id`)).rows[0].id;
+  const nid = (await pg.query(`INSERT INTO nurses(user_id,verified,availability_intent,work_status,last_heartbeat_at) VALUES ($1,true,'AVAILABLE','IN_SERVICE',now()) RETURNING id`, [nurseU])).rows[0].id;
+  await pg.query(`INSERT INTO nurse_credentials(nurse_id,license_ref,expires_at,approved) VALUES ($1,'LIC-999',now()+interval '30 days',true)`, [nid]);
+  await pg.query(`INSERT INTO nurse_locations(nurse_id,location,accuracy_m,recorded_at,captured_at,received_at,sequence_number,location_source) VALUES ($1,0,10,now(),now(),now(),1,'GPS')`, [nid]);
+  await pg.query(`INSERT INTO nurse_financial_accounts(nurse_id,financial_model,credit_limit,prepaid_balance,reserved_balance) VALUES ($1,'PREPAID',100000,5000,1500)`, [nid]);
+
+  const svcClinical = (await pg.query(`INSERT INTO services(code,title_ar,active,dispatch_approved,price_amount,currency_code,included_minutes,commission_bps,requires_clinical_review,requires_prescription) VALUES ('CLIN_31','عناية بوصفة',true,true,2000,'SYP_NEW',30,2000,true,true) RETURNING id`)).rows[0].id;
+  const svcStd = (await pg.query(`INSERT INTO services(code,title_ar,active,dispatch_approved,price_amount,currency_code,included_minutes,commission_bps,requires_clinical_review) VALUES ('STD_31','عناية سريعة',true,true,1500,'SYP_NEW',30,2000,false) RETURNING id`)).rows[0].id;
+
+  const promos = new PromoService();
+  const fees = new FeesService();
+  const autos = new AutoDiscountService();
+  const pricingComp = new PricingCompositionService(promos, fees, autos);
+  const requestsSvc = new RequestsService(db, promos, fees, autos, pricingComp);
+
+  // BUG-024 & BUG-025: Clinical review gating + rejection resubmission + preserved open_duration_minutes
+  const clinReq = await requestsSvc.create(pat, {
+    latitude: 33.51,
+    longitude: 36.28,
+    accuracyMeters: 10,
+    locationSource: 'GPS_CONFIRMED',
+    addressText: 'دمشق - أبو رمانة',
+    beneficiaryId: ben,
+    serviceId: svcClinical,
+    bookingMode: 'OPEN',
+    openDurationMinutes: 90,
+    nonEmergencyConfirmed: true,
+  }, 'clin-open-key');
+  assert.equal(clinReq.clinical_approval_status, 'PENDING');
+  const fakeDocs = {
+    async save(prefix, file) { return { storageKey: `${prefix}/${file.originalname}`, mime: 'image/png', size: file.buffer.length, sha256: 'a'.repeat(64) }; },
+    async read() { return Buffer.from('x'); },
+    async remove() {},
+  };
+  const clinSvc = new ClinicalApprovalService(db, new ClinicalApprovalRepository(db), fakeDocs);
+  await clinSvc.upload(pat, clinReq.id, { evidenceType: 'PRESCRIPTION' }, { buffer: Buffer.from('rx1'), originalname: 'rx1.png' });
+  await clinSvc.decide(admin, clinReq.id, { decision: 'REJECT', note: 'صورة غير واضحة' });
+  await clinSvc.upload(pat, clinReq.id, { evidenceType: 'PRESCRIPTION' }, { buffer: Buffer.from('rx2'), originalname: 'rx2.png' });
+  const pendingAfterResubmit = (await pg.query(`SELECT clinical_approval_status FROM care_requests WHERE id=$1`, [clinReq.id])).rows[0];
+  assert.equal(pendingAfterResubmit.clinical_approval_status, 'PENDING');
+  await clinSvc.decide(admin, clinReq.id, { decision: 'APPROVE', note: 'موافقة مكتملة' });
+  const approvedRow = (await pg.query(`SELECT clinical_approval_status, round(EXTRACT(EPOCH FROM (open_expires_at - published_at))/60)::int AS dur FROM care_requests WHERE id=$1`, [clinReq.id])).rows[0];
+  assert.equal(approvedRow.clinical_approval_status, 'APPROVED');
+  assert.equal(approvedRow.dur, 90);
+
+  // BUG-014: FinancialReservationsService releases HELD reservation cleanly
+  const reqRes = await requestsSvc.create(pat, {
+    latitude: 33.51, longitude: 36.28, accuracyMeters: 10, locationSource: 'GPS_CONFIRMED',
+    addressText: 'دمشق', beneficiaryId: ben, serviceId: svcStd, bookingMode: 'INSTANT', nonEmergencyConfirmed: true,
+  }, 'res-test-1');
+  await pg.query(
+    `INSERT INTO financial_reservations(nurse_id,reference_type,reference_id,amount,prepaid_amount,credit_amount,currency_code,status)
+     VALUES ($1,'REQUEST',$2,1500,1500,0,'SYP_NEW','HELD')`,
+    [nid, reqRes.id],
+  );
+  const resSvc = new FinancialReservationsService();
+  const releasedRes = await db.transaction((c) => resSvc.releaseForRequest(c, reqRes.id, 'PATIENT_CANCELLED', pat));
+  assert.equal(releasedRes.releasedCount, 1);
+  assert.equal(releasedRes.releasedAmount, 1500);
+  const acct = (await pg.query(`SELECT reserved_balance::numeric::int AS bal FROM nurse_financial_accounts WHERE nurse_id=$1`, [nid])).rows[0];
+  assert.equal(acct.bal, 0);
+
+  // BUG-013: NO_SERVICE_RENDERED completion settles without false billing
+  const noSvcReq = await requestsSvc.create(pat, {
+    latitude: 33.51, longitude: 36.28, accuracyMeters: 10, locationSource: 'GPS_CONFIRMED',
+    addressText: 'دمشق', beneficiaryId: ben, serviceId: svcStd, bookingMode: 'INSTANT', nonEmergencyConfirmed: true,
+  }, 'nosvc-test-1');
+  const aNoSvc = (await pg.query(`INSERT INTO request_assignments(request_id,nurse_id,status) VALUES ($1,$2,'ACTIVE') RETURNING id`, [noSvcReq.id, nid])).rows[0].id;
+  await pg.query(`UPDATE care_requests SET status='IN_SERVICE', assigned_nurse_id=$2 WHERE id=$1`, [noSvcReq.id, nid]);
+  await pg.query(`INSERT INTO visits(assignment_id,arrived_at,started_at) VALUES ($1,now()-interval '20 minutes',now()-interval '10 minutes')`, [aNoSvc]);
+  await pg.query(`INSERT INTO clinical_visit_notes(request_id,author_user_id,note_text,status) VALUES ($1,$2,'رفض المريض الإجراء الطبي','SUBMITTED')`, [noSvcReq.id, nurseU]);
+  await pg.query(`UPDATE care_request_items SET item_status='SKIPPED', status_reason='PATIENT_REFUSED' WHERE request_id=$1`, [noSvcReq.id]);
+  const engine = new NurseEligibilityEngine(db);
+  const dispatchSvc = new DispatchService(db, engine, new AssignmentOrchestrator(engine), new BillingService(new LedgerService(), new DuesService(), { async applyReferralReward() {} }), fees, { configured: false });
+  const compNoSvc = await dispatchSvc.transition(nurseU, aNoSvc, 'complete');
+  assert.equal(compNoSvc.status, 'COMPLETED');
+  const visitOut = (await pg.query(`SELECT outcome FROM visits WHERE assignment_id=$1`, [aNoSvc])).rows[0];
+  assert.equal(visitOut.outcome, 'NOT_PERFORMED');
+
+  // BUG-019 & BUG-020: EN_ROUTE policy ack requirement + preserving IN_SERVICE work_status when another ACTIVE assignment exists
+  const activeReq = await requestsSvc.create(pat, {
+    latitude: 33.51, longitude: 36.28, accuracyMeters: 10, locationSource: 'GPS_CONFIRMED',
+    addressText: 'دمشق', beneficiaryId: ben, serviceId: svcStd, bookingMode: 'INSTANT', nonEmergencyConfirmed: true,
+  }, 'active-other-1');
+  await pg.query(`INSERT INTO request_assignments(request_id,nurse_id,status) VALUES ($1,$2,'ACTIVE')`, [activeReq.id, nid]);
+  await pg.query(`UPDATE care_requests SET status='IN_SERVICE', assigned_nurse_id=$2 WHERE id=$1`, [activeReq.id, nid]);
+  await pg.query(`UPDATE nurses SET work_status='IN_SERVICE' WHERE id=$1`, [nid]);
+
+  const enRouteReq = await requestsSvc.create(pat, {
+    latitude: 33.51, longitude: 36.28, accuracyMeters: 10, locationSource: 'GPS_CONFIRMED',
+    addressText: 'دمشق', beneficiaryId: ben, serviceId: svcStd, bookingMode: 'SCHEDULED', scheduledAt: new Date(Date.now() + 4 * 3600_000).toISOString(), nonEmergencyConfirmed: true,
+  }, 'enroute-cancel-1');
+  await pg.query(`INSERT INTO request_assignments(request_id,nurse_id,status,departed_at,eta_status,expected_arrival_at) VALUES ($1,$2,'RESERVED',now()-interval '2 minutes','AVAILABLE',now()+interval '20 minutes')`, [enRouteReq.id, nid]);
+  await pg.query(`UPDATE care_requests SET status='EN_ROUTE', assigned_nurse_id=$2 WHERE id=$1`, [enRouteReq.id, nid]);
+
+  // Missing policyAcknowledged -> blocked (BUG-020)
+  await assert.rejects(
+    db.transaction((c) => cancelRequest(c, pat, enRouteReq.id, { reasonCode: 'PATIENT_NO_LONGER_NEEDS', idempotencyKey: 'cancel-no-ack' })),
+    (e) => e?.getResponse?.().code === 'CANCELLATION_POLICY_ACK_REQUIRED',
+  );
+  // With policyAcknowledged -> succeeds and nurse remains IN_SERVICE because of activeReq (BUG-019)
+  const cancelledRes = await db.transaction((c) => cancelRequest(c, pat, enRouteReq.id, { reasonCode: 'PATIENT_NO_LONGER_NEEDS', idempotencyKey: 'cancel-ack-ok', policyAcknowledged: true }));
+  assert.equal(cancelledRes.status, 'CANCELLED');
+  assert.equal(cancelledRes.policyClassification, 'EN_ROUTE_COUNTED');
+  const nurseAfterCancel = (await pg.query(`SELECT work_status FROM nurses WHERE id=$1`, [nid])).rows[0];
+  assert.equal(nurseAfterCancel.work_status, 'IN_SERVICE');
 });
