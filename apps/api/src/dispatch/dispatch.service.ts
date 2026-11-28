@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, Optional } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { conflict, gone, missing } from '../common/errors.js';
 import { computeBill, ruleFromRow } from '../pricing/pricing.js';
@@ -202,12 +202,12 @@ export class DispatchService {
     } as const;
     const target=specs[action];
     const estimate = action === 'depart' ? await this.estimateDeparture(userId, assignmentId) : null;
-    return this.db.transaction(async c => {
+    const result = await this.db.transaction(async c => {
       const assignmentLookup=await c.query(`SELECT a.request_id,a.nurse_id FROM request_assignments a
         JOIN nurses n ON n.id=a.nurse_id WHERE a.id=$1 AND n.user_id=$2`,[assignmentId,userId]);
       if(!assignmentLookup.rowCount) missing();
       const {request_id:requestId,nurse_id:nurseId}=assignmentLookup.rows[0];
-      const rr=await c.query('SELECT id,status,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
+      const rr=await c.query('SELECT id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
       const request=rr.rows[0];
       await c.query('SELECT id FROM nurses WHERE id=$1 FOR UPDATE',[nurseId]);
       const assignment=await c.query(`SELECT id,status,commission_policy_snapshot,
@@ -225,6 +225,25 @@ export class DispatchService {
         conflict('ASSIGNMENT_INACTIVE');
       }
       if(request?.status!==target.from) conflict('INVALID_STATE_TRANSITION');
+      if (action === 'depart' && (assignmentStatus === 'RESERVED' || request.booking_mode === 'SCHEDULED')) {
+        const eligibility = await this.eligibility.evaluate(nurseId,requestId,{context:'DEPART'},c);
+        if (!eligibility.eligible) {
+          const reasons = eligibility.reasons.map(reason => reason.code);
+          const code = reasons[0] ?? 'NURSE_NOT_ELIGIBLE';
+          if (code === 'SCHEDULED_DEPARTURE_TOO_EARLY') conflict(code);
+          const eventType = 'visit.departure_blocked';
+          const recorded = await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
+            SELECT $1,$2,$3,$4::jsonb WHERE NOT EXISTS (
+              SELECT 1 FROM request_events WHERE request_id=$1 AND event_type=$3 AND payload->>'assignmentId'=$5
+            ) RETURNING id`,[requestId,userId,eventType,JSON.stringify({assignmentId,reasons}),assignmentId]);
+          if (recorded.rowCount) await c.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
+            VALUES($1,$2,$3::jsonb)`,[eventType,requestId,JSON.stringify(buildNotificationPayload({
+            eventType,recipientUserId:request.requester_user_id,recipientRole:'PATIENT',requestId,
+            extra:{recoveryRequired:true},
+          }))]);
+          return {departureConflict:{code,reasons,recoveryAction:'CONTACT_SUPPORT_FOR_REASSIGNMENT'}};
+        }
+      }
       if (action === 'depart' && assignmentStatus === 'RESERVED') {
         if (!assignment.rows[0]?.may_depart) conflict('SCHEDULED_DEPARTURE_TOO_EARLY');
         const executing=await c.query(`SELECT id FROM request_assignments WHERE nurse_id=$1
@@ -412,5 +431,7 @@ export class DispatchService {
       return {requestId,assignmentId,status:target.to,visitOutcome:visitOutcome?.outcome??null,
         visitOutcomeReason:visitOutcome?.reason??null,replayed:false};
     });
+    if (result.departureConflict) throw new ConflictException(result.departureConflict);
+    return result;
   }
 }

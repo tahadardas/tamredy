@@ -4,7 +4,7 @@ import { locationPolicyPayload } from '../../../../packages/backend-policy/live-
 import { LiveLocationReadService } from '../live-location/live-location-read.service.js';
 import { DbService } from '../db/db.service.js';
 
-export type EligibilityContext = 'BROWSE' | 'OFFER' | 'PROPOSAL' | 'ACCEPT' | 'ASSIGN' | 'START';
+export type EligibilityContext = 'BROWSE' | 'OFFER' | 'PROPOSAL' | 'ACCEPT' | 'ASSIGN' | 'DEPART' | 'START';
 
 export interface EligibilityReason {
   code: string;
@@ -47,10 +47,11 @@ export class NurseEligibilityEngine {
     if (!request) return {eligible:false,reasons:[reason('NURSE_OR_REQUEST_NOT_FOUND')]};
     const proposedStart=options.proposedStart ?? (request.booking_mode==='INSTANT' ? new Date() : null);
     const proposedEnd=options.proposedEnd ?? (proposedStart ? new Date(proposedStart.getTime()+Number(request.expected_minutes??30)*60000) : null);
-    const live=this.locations ? locationPolicyPayload(await this.locations.getNurseLocation(nurseId,client).catch(()=>null)) : null;
+    const useLocation = this.locations && options.context !== 'DEPART';
+    const live=useLocation ? locationPolicyPayload(await this.locations!.getNurseLocation(nurseId,client).catch(()=>null)) : null;
     // An authoritative Redis-first reader returning no usable location is not
     // permission to silently fall back to PostgreSQL inside the SQL policy.
-    const liveInput=this.locations ? JSON.stringify(live??{}) : null;
+    const liveInput=useLocation ? JSON.stringify(live??{}) : null;
     const result=await runner.query<{reasons:string[]}>(
       `SELECT nurse_eligibility_reasons($1,$2,$3,$4,$5,$6::jsonb,NULL,$7) AS reasons`,
       [nurseId,requestId,options.context,proposedStart?.toISOString()??null,
@@ -59,7 +60,7 @@ export class NurseEligibilityEngine {
     const reasons=(result.rows[0]?.reasons??['NURSE_OR_REQUEST_NOT_FOUND']).map(code=>reason(code));
     const statuses:Record<EligibilityContext,string[]>={BROWSE:['OPEN_FOR_PROPOSALS'],OFFER:['OFFERING'],
       PROPOSAL:['OPEN_FOR_PROPOSALS'],ACCEPT:['OFFERING','OPEN_FOR_PROPOSALS','SCHEDULED'],
-      ASSIGN:['OFFERING','OPEN_FOR_PROPOSALS','SCHEDULED'],START:['ASSIGNED','EN_ROUTE','ARRIVED']};
+      ASSIGN:['OFFERING','OPEN_FOR_PROPOSALS','SCHEDULED'],DEPART:['ASSIGNED'],START:['ASSIGNED','EN_ROUTE','ARRIVED']};
     if (!statuses[options.context].includes(request.status)) reasons.push(reason('REQUEST_NOT_ELIGIBLE_FOR_CONTEXT'));
     if (request.open_expires_at && ['BROWSE','PROPOSAL','ACCEPT'].includes(options.context)
       && new Date(request.open_expires_at).getTime()<=Date.now()) reasons.push(reason('REQUEST_EXPIRED'));

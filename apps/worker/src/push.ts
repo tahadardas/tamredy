@@ -89,6 +89,10 @@ export function pushCopy(
       return effectiveRole === 'NURSE'
         ? { title: 'تذكير ببدء التوجه', body: 'لديك زيارة مسندة بانتظار تأكيد الانطلاق.' }
         : null;
+    case 'visit.departure_blocked':
+      return effectiveRole === 'PATIENT'
+        ? { title: 'موعدك يحتاج إلى مراجعة', body: 'تعذّر بدء التوجه. افتح تفاصيل الطلب وتواصل مع الدعم لمتابعة الإسناد.' }
+        : null;
     case 'visit.depart':
       return { title: 'الممرض في الطريق', body: 'بدأ الممرض التوجه إلى موقعك، تابع وصوله مباشرة.' };
     case 'visit.arrive':

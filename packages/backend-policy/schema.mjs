@@ -79,7 +79,8 @@ export const requiredMigrations = Object.freeze([
   "081_rc3_commission_policy.sql",
   "085_rc3_worker_runtime_status.sql",
   "086_rc4_operational_financial_eligibility.sql",
-  "087_rc4_legacy_financial_reconciliation.sql"
+  "087_rc4_legacy_financial_reconciliation.sql",
+  "088_rc4_scheduled_departure_eligibility.sql"
 ]);
 export function missingMigrations(applied) {
   const names = new Set(applied);
