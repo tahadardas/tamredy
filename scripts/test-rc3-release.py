@@ -31,7 +31,8 @@ class ReleaseChecks(unittest.TestCase):
             "LIVE_LOCATION_REDIS_ENABLED", "LOCATION_POSTGRES_FALLBACK_ENABLED", "SCHEDULED_VISITS_ENABLED",
             "OPEN_MARKETPLACE_ENABLED", "OPEN_DISPATCH_ENABLED", "GUARDIAN_NIGHT_POLICY_ENABLED",
             "GUARDIAN_ROUTING_ENABLED", "PUSH_ENABLED", "REALTIME_ENABLED", "VOICE_ENABLED")}
-        self.flags["TAMREEDY_RELEASE"] = "3.1.0-rc.3"
+        self.flags["TAMREEDY_RELEASE"] = checks.RELEASE_VERSION
+        self.flags["ACCOUNTING_CURRENCY_CODE"] = checks.OPERATIONAL_CURRENCY
         self.data = {"name": "tamreedy", "services": {
             "api": {"environment": dict(self.flags), "volumes": [{"source": "uploads", "target": "/data/uploads"}]},
             "worker": {"environment": dict(self.flags)},

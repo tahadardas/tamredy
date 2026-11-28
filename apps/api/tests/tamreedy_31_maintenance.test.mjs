@@ -1,4 +1,4 @@
-import { runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
+import { RELEASE_VERSION, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -316,7 +316,7 @@ test('Tamreedy 3.1 Backend Surgical Verification (BUG-001..048 subset on PGlite)
   try {
     await pg.query(`INSERT INTO worker_heartbeats(worker_id,worker_version,runtime_config_fingerprint,
       realtime_operational,dispatch_last_success_at) VALUES('isolated-test-worker',$1,$2,true,now())`,
-    [process.env.TAMREEDY_RELEASE ?? '3.1.0-rc.3', runtimeConfigFingerprint()]);
+    [process.env.TAMREEDY_RELEASE ?? RELEASE_VERSION, runtimeConfigFingerprint()]);
     const ready = await appCtrl.healthReady();
     assert.equal(ready.status, 'ready');
     assert.equal(ready.checks.database.ok, true);

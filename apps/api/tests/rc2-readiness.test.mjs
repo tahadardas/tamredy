@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { requiredMigrations, missingMigrations } from '../../../packages/backend-policy/schema.mjs';
-import { featureCapabilities, bookingCapabilityError, ordersState, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
+import { RELEASE_VERSION, featureCapabilities, bookingCapabilityError, ordersState, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
 import { ReadinessService } from '../dist/capabilities/readiness.service.js';
 import { FeatureCapabilitiesService } from '../dist/capabilities/feature-capabilities.service.js';
 
@@ -20,7 +20,7 @@ test('missing orders settings fail closed; optional feature gates do not auto en
   assert.equal(caps.liveLocationRedisEnabled,false);
 });
 function workerStatus(extra={}) {
-  return {age_seconds:0,worker_version:process.env.TAMREEDY_RELEASE??'3.1.0-rc.3',
+  return {age_seconds:0,worker_version:process.env.TAMREEDY_RELEASE??RELEASE_VERSION,
     runtime_config_fingerprint:runtimeConfigFingerprint(),push_configured:true,push_operational:null,
     realtime_operational:true,dispatch_last_success_at:new Date(),dispatch_last_error_at:null,...extra};
 }
