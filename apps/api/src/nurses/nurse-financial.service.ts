@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
 import { loadCurrencyPositions } from './nurse-financial-positions.js';
+import { currencyDues } from '../pricing/fees.service.js';
 
 @Injectable()
 export class NurseFinancialService {
@@ -13,101 +14,52 @@ export class NurseFinancialService {
     return res.rows[0].id;
   }
 
-  /** Detailed financial summary for nurse dashboard with strict currency isolation (BUG-010) */
+  /** Exact balances and ledger earnings grouped by currency. */
   async getFinancialSummary(nurseUserId: string) {
     const nurseId = await this.getNurseId(nurseUserId);
 
-    // 1. Earnings aggregations grouped strictly by currency
-    const statsRes = await this.db.query(`
-      SELECT
-        cr.currency_code,
-        coalesce(sum(cr.nurse_earning), 0)::numeric(18,2) AS lifetime_net_earnings,
-        coalesce(sum(cr.gross_amount), 0)::numeric(18,2) AS lifetime_gross,
-        coalesce(sum(cr.commission_amount), 0)::numeric(18,2) AS lifetime_commission,
-        count(*)::int AS completed_visits_count,
-        coalesce(sum(CASE WHEN v.completed_at >= current_date THEN cr.nurse_earning ELSE 0 END), 0)::numeric(18,2) AS today_net_earnings,
-        coalesce(sum(CASE WHEN v.completed_at >= date_trunc('week', now()) THEN cr.nurse_earning ELSE 0 END), 0)::numeric(18,2) AS this_week_net_earnings,
-        coalesce(sum(CASE WHEN v.completed_at >= date_trunc('month', now()) THEN cr.nurse_earning ELSE 0 END), 0)::numeric(18,2) AS this_month_net_earnings
-      FROM request_assignments ra
-      JOIN visits v ON v.assignment_id = ra.id AND v.completed_at IS NOT NULL
-      JOIN care_requests cr ON cr.id = ra.request_id AND cr.payment_status = 'PAID'
-      WHERE ra.nurse_id = $1
-      GROUP BY cr.currency_code
-    `, [nurseId]);
-
-    const financialAccount = await this.finance.accountStatus(this.db,nurseId);
+    const [financialAccount,currencyPositions,statsRes] = await Promise.all([
+      this.finance.accountStatus(this.db,nurseId),
+      loadCurrencyPositions(this.db,nurseId),
+      this.db.query(`WITH period AS (
+        SELECT date_trunc('day',now() AT TIME ZONE 'Asia/Damascus') AT TIME ZONE 'Asia/Damascus' AS day_start,
+          date_trunc('week',now() AT TIME ZONE 'Asia/Damascus') AT TIME ZONE 'Asia/Damascus' AS week_start,
+          date_trunc('month',now() AT TIME ZONE 'Asia/Damascus') AT TIME ZONE 'Asia/Damascus' AS month_start
+      ), earned AS (
+        SELECT e.currency,i.status,i.paid_at,t.posted_at,t.reversal_of_transaction_id,
+          e.credit_amount-e.debit_amount AS earnings,
+          CASE WHEN t.reversal_of_transaction_id IS NULL THEN i.total_amount ELSE -i.total_amount END AS gross
+        FROM financial_ledger_entries e JOIN financial_transactions t ON t.id=e.transaction_id
+        LEFT JOIN financial_transactions original ON original.id=t.reversal_of_transaction_id
+        JOIN invoices i ON i.id::text=coalesce(original.reference_id,t.reference_id) AND i.currency_code=e.currency
+        WHERE e.account_id='NURSE_PAYABLE:'||$1::text
+          AND coalesce(original.transaction_type,t.transaction_type)='INVOICE_ISSUED'
+          AND coalesce(original.reference_type,t.reference_type)='INVOICE'
+      )
+      SELECT currency AS currency_code,sum(earnings)::numeric(18,2) AS lifetime_net_earnings,
+        sum(gross)::numeric(18,2) AS lifetime_gross,
+        coalesce(sum(earnings) FILTER (WHERE posted_at>=day_start),0)::numeric(18,2) AS today_net_earnings,
+        coalesce(sum(earnings) FILTER (WHERE posted_at>=week_start),0)::numeric(18,2) AS this_week_net_earnings,
+        coalesce(sum(earnings) FILTER (WHERE posted_at>=month_start),0)::numeric(18,2) AS this_month_net_earnings,
+        coalesce(sum(earnings) FILTER (WHERE status='PAID' AND paid_at IS NOT NULL),0)::numeric(18,2) AS collected_earnings,
+        count(*) FILTER (WHERE reversal_of_transaction_id IS NULL AND posted_at>=month_start)::int AS completed_visits_count
+      FROM earned CROSS JOIN period GROUP BY currency`,[nurseId]),
+    ]);
     const primaryCurrency = financialAccount.currencyCode;
-    const stats = statsRes.rows.find(r => r.currency_code === primaryCurrency) ?? {
-      currency_code: primaryCurrency,
-      today_net_earnings: 0,
-      this_week_net_earnings: 0,
-      this_month_net_earnings: 0,
-      lifetime_net_earnings: 0,
-      lifetime_gross: 0,
-      completed_visits_count: 0,
-    };
-
-    // 2. Authoritative settlement position grouped strictly by currency from immutable double-entry accounts.
-    const duesRes = await this.db.query(`
-      SELECT
-        e.currency AS currency_code,
-        coalesce(sum(CASE WHEN e.account_id='CASH_HELD_BY_NURSE:'||$1::text
-          THEN e.debit_amount-e.credit_amount ELSE 0 END),0)::numeric(18,2) AS cash_held,
-        coalesce(sum(CASE WHEN e.account_id='NURSE_PAYABLE:'||$1::text
-          THEN e.credit_amount-e.debit_amount ELSE 0 END),0)::numeric(18,2) AS nurse_payable,
-        coalesce(sum(CASE WHEN t.transaction_type='NURSE_SETTLEMENT_FROM_NURSE'
-          AND e.account_id='CASH_HELD_BY_NURSE:'||$1::text THEN e.credit_amount ELSE 0 END),0)::numeric(18,2) AS total_settled_amount
-      FROM financial_ledger_entries e JOIN financial_transactions t ON t.id=e.transaction_id
-      WHERE e.account_id IN ('CASH_HELD_BY_NURSE:'||$1::text, 'NURSE_PAYABLE:'||$1::text)
-      GROUP BY e.currency
-    `, [nurseId]);
-
-    // 3. Nurse financial account & credit limit
-    const currencyPositions = await loadCurrencyPositions(this.db,nurseId);
     const accounts = currencyPositions.filter(row => row.id !== null);
-    const legacy = await this.db.query(
-      'SELECT reconciliation_required FROM nurse_financial_accounts WHERE nurse_id=$1', [nurseId],
-    );
-
-    const hasFinancialAccount = financialAccount.configured;
-    const account = accounts.find(row => row.currency_code===primaryCurrency) ?? {
-      credit_limit: 0,
-      prepaid_balance: 0,
-      reserved_prepaid: 0,
-      available_prepaid: 0,
-    };
-    const creditLimit = Number(account.credit_limit);
-
-    const balancesByCurrency = duesRes.rows.map(r => {
-      const currencyAccount = accounts.find(account => account.currency_code===r.currency_code);
-      const creditLimit = Number(currencyAccount?.credit_limit ?? 0);
-      const cashHeld = Number(r.cash_held);
-      const nursePayable = Number(r.nurse_payable);
-      const settled = Number(r.total_settled_amount);
-      const outstandingDues = Math.max(0, cashHeld - nursePayable);
-      const accrued = Math.max(0, cashHeld - nursePayable + settled);
-      return {
-        currencyCode: String(r.currency_code),
-        cashHeld,
-        nursePayable,
-        totalAccrued: accrued,
-        totalSettled: settled,
-        outstandingDues,
-        creditLimit,
-        isLimitExceeded: creditLimit > 0 && outstandingDues >= creditLimit,
-      };
+    const account = accounts.find(row => row.currency_code===primaryCurrency);
+    const balancesByCurrency = currencyPositions.map(row => currencyDues(row,row.currency_code));
+    const primaryDues = currencyDues(currencyPositions.find(row => row.currency_code===primaryCurrency),primaryCurrency);
+    const earningsFor = (row?: typeof statsRes.rows[number]) => ({
+      today: row?.today_net_earnings ?? '0.00',
+      thisWeek: row?.this_week_net_earnings ?? '0.00',
+      thisMonth: row?.this_month_net_earnings ?? '0.00',
+      lifetimeNet: row?.lifetime_net_earnings ?? '0.00',
+      lifetimeGross: row?.lifetime_gross ?? '0.00',
+      collectedFromFullyPaidInvoices: row?.collected_earnings ?? '0.00',
+      completedVisitsCount: row?.completed_visits_count ?? 0,
     });
-
-    const primaryDues = balancesByCurrency.find(b => b.currencyCode === primaryCurrency) ?? {
-      currencyCode: primaryCurrency,
-      cashHeld: 0,
-      nursePayable: 0,
-      totalAccrued: 0,
-      totalSettled: 0,
-      outstandingDues: 0,
-      creditLimit,
-      isLimitExceeded: false,
-    };
+    const earnings = earningsFor(statsRes.rows.find(row => row.currency_code === primaryCurrency));
 
     // 4. Recent visits breakdown
     const recentVisits = await this.db.query(`
@@ -125,11 +77,11 @@ export class NurseFinancialService {
     `, [nurseId]);
 
     return {
-      hasFinancialAccount,
-      financialStatus:hasFinancialAccount?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
+      hasFinancialAccount: financialAccount.configured,
+      financialStatus:financialAccount.configured?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
       isFinanciallyBlocked:financialAccount.blocked,
       financialAccount,
-      legacyReconciliationRequired: legacy.rows.some(row => row.reconciliation_required),
+      legacyReconciliationRequired: financialAccount.reasonCodes.includes('LEGACY_RECONCILIATION_REQUIRED'),
       financialAccountsByCurrency: accounts.map(row => ({
         currencyCode:row.currency_code, financialModel:row.financial_model,
         creditLimit:row.credit_limit,prepaidBalance:row.prepaid_balance,
@@ -142,35 +94,13 @@ export class NurseFinancialService {
       currencyCode: primaryCurrency,
       financialModel: financialAccount.financialModel,
       balancesByCurrency,
-      earningsByCurrency: statsRes.rows.map(r => ({
-        currencyCode: String(r.currency_code),
-        today: Number(r.today_net_earnings),
-        thisWeek: Number(r.this_week_net_earnings),
-        thisMonth: Number(r.this_month_net_earnings),
-        lifetimeNet: Number(r.lifetime_net_earnings),
-        lifetimeGross: Number(r.lifetime_gross),
-        completedVisitsCount: Number(r.completed_visits_count),
-      })),
-      earnings: {
-        today: Number(stats.today_net_earnings),
-        thisWeek: Number(stats.this_week_net_earnings),
-        thisMonth: Number(stats.this_month_net_earnings),
-        lifetimeNet: Number(stats.lifetime_net_earnings),
-        lifetimeGross: Number(stats.lifetime_gross),
-        completedVisitsCount: stats.completed_visits_count,
-      },
-      receivables: {
-        totalAccrued: primaryDues.totalAccrued,
-        totalSettled: primaryDues.totalSettled,
-        outstandingDues: primaryDues.outstandingDues,
-        creditLimit,
-        isLimitExceeded: primaryDues.isLimitExceeded,
-        limitUtilizationPercent: creditLimit > 0 ? Math.min(100, Math.round((primaryDues.outstandingDues / creditLimit) * 100)) : 0,
-      },
+      earningsByCurrency:statsRes.rows.map(row => ({currencyCode:row.currency_code,...earningsFor(row)})),
+      earnings,
+      receivables:primaryDues,
       prepaid: {
-        availableBalance: account.available_prepaid,
-        totalBalance: account.prepaid_balance,
-        reservedBalance: account.reserved_prepaid,
+        availableBalance: account?.available_prepaid ?? '0.00',
+        totalBalance: account?.prepaid_balance ?? '0.00',
+        reservedBalance: account?.reserved_prepaid ?? '0.00',
       },
       recentVisits: recentVisits.rows,
     };

@@ -21,6 +21,8 @@ class NurseFinanceStore extends ChangeNotifier {
   bool financialSetupRequired = false;
   Map<String,dynamic>? primaryPosition;
   String? currencyCode;
+  String? earnedThisMonth;
+  String? earningsFromFullyPaidInvoices;
   int _refreshGeneration = 0;
   bool isBlocked = false;
   bool? settlementPending;
@@ -38,6 +40,8 @@ class NurseFinanceStore extends ChangeNotifier {
     financialSetupRequired = false;
     primaryPosition = null;
     currencyCode = null;
+    earnedThisMonth = null;
+    earningsFromFullyPaidInvoices = null;
     todayEarnings = null;
     netDue = null;
     monthVisits = null;
@@ -89,6 +93,9 @@ class NurseFinanceStore extends ChangeNotifier {
       financialAccountsByCurrency = accounts is List
           ? accounts.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList() : const [];
       currencyCode = sum['currencyCode']?.toString();
+      final earnings = sum['earnings'];
+      earnedThisMonth = earnings is Map ? earnings['thisMonth']?.toString() : null;
+      earningsFromFullyPaidInvoices = earnings is Map ? earnings['collectedFromFullyPaidInvoices']?.toString() : null;
       legacyReconciliationRequired = sum['legacyReconciliationRequired'] == true;
       financialSetupRequired = sum['financialStatus'] == 'FINANCIAL_SETUP_REQUIRED';
       final currencies = dues['balancesByCurrency'];
@@ -104,7 +111,7 @@ class NurseFinanceStore extends ChangeNotifier {
 
       todayEarnings = (num.tryParse('${sum['today_earnings'] ?? sum['earnings']?['today'] ?? sum['todayEarnings'] ?? dues['todayEarnings'] ?? 0}') ?? 0).round();
       netDue = (num.tryParse('${dues['netDue'] ?? dues['net'] ?? sum['net_balance'] ?? 0}') ?? 0).round();
-      monthVisits = (num.tryParse('${dues['monthVisits'] ?? sum['completed_visits'] ?? 0}') ?? 0).toInt();
+      monthVisits = (num.tryParse('${earnings is Map ? earnings['completedVisitsCount'] : dues['monthVisits']}') ?? 0).toInt();
       commission = (num.tryParse('${dues['commission'] ?? sum['total_commission'] ?? 0}') ?? 0).round();
       balance = (num.tryParse('${dues['balance'] ?? sum['cash_balance'] ?? 0}') ?? 0).round();
       isBlocked = sum['isFinanciallyBlocked'] == true;

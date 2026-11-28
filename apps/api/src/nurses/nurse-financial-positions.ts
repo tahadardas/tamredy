@@ -21,6 +21,8 @@ export async function loadCurrencyPositions(q: Q, nurseId: string) {
     coalesce(h.prepaid,0)::text AS reserved_prepaid,coalesce(h.credit,0)::text AS reserved_credit,
     (coalesce(h.prepaid,0)+coalesce(h.credit,0))::text AS total_reserved,
     greatest(0,a.prepaid_balance-coalesce(h.prepaid,0))::text AS available_prepaid,
+    (a.credit_limit>0 AND greatest(0,l.cash_held-l.nurse_payable)+coalesce(h.credit,0)>a.credit_limit
+      OR coalesce(h.credit,0)>a.credit_limit) AS credit_limit_exceeded,
     CASE WHEN a.financial_model='PREPAID' THEN '0' ELSE
       greatest(0,a.credit_limit-greatest(0,l.cash_held-l.nurse_payable)-coalesce(h.credit,0))::text END AS available_credit,
     nurse_financial_account_reasons($1,coalesce(a.currency_code,l.currency)) AS reason_codes

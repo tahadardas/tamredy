@@ -86,6 +86,8 @@ class FinancialCenterScreen extends StatelessWidget {
                                 Text('تفصيل الرصيد والتوريد (${store.currencyCode})',
                                     style: aeroText(size: 14.5, weight: FontWeight.w800)),
                                 const SizedBox(height: 8),
+                                KeyValueRow('الأرباح المكتسبة هذا الشهر', _money(store.earnedThisMonth,store.currencyCode)),
+                                KeyValueRow('أرباح الفواتير المسددة بالكامل', _money(store.earningsFromFullyPaidInvoices,store.currencyCode)),
                                 KeyValueRow('رصيد متاح لك', _money(store.primaryPosition?['nursePayableExact'] ?? store.primaryPosition?['nursePayable'],store.currencyCode)),
                                 KeyValueRow('مستحق توريده للشركة', _money(store.primaryPosition?['cashHeldExact'] ?? store.primaryPosition?['cashHeld'],store.currencyCode)),
                                 if (store.balance != null)
