@@ -5,6 +5,7 @@ import { conflict, missing } from '../common/errors.js';
 import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
 import type { Q } from '../pricing/fees.service.js';
 import { fromMinor, toMinor } from '../wallet/ledger.service.js';
+import { loadCurrencyPositions } from './nurse-financial-positions.js';
 
 export const financialModels = ['RECEIVABLES', 'PREPAID', 'HYBRID'] as const;
 export type FinancialModel = typeof financialModels[number];
@@ -85,17 +86,14 @@ export class NurseFinancialAccountService {
   async listAccounts(q: Q,nurseId:string) {
     if (!(await q.query('SELECT id FROM nurses WHERE id=$1',[nurseId])).rowCount) missing();
     const [accounts,legacy,operationalAccount] = await Promise.all([
-      q.query(`SELECT a.*,coalesce((SELECT sum(e.debit_amount-e.credit_amount)
-        FROM financial_ledger_entries e WHERE e.currency=a.currency_code AND e.account_id IN
-        ('CASH_HELD_BY_NURSE:'||a.nurse_id::text,'NURSE_PAYABLE:'||a.nurse_id::text)),0)::text AS balance
-        FROM nurse_financial_currency_accounts a WHERE a.nurse_id=$1 ORDER BY a.currency_code`,[nurseId]),
+      loadCurrencyPositions(q,nurseId),
       q.query(`SELECT l.reconciliation_required,l.prepaid_balance,l.reserved_balance,
         rc.currency_code,rc.evidence_reference,rc.reconciled_at FROM nurse_financial_accounts l
         LEFT JOIN nurse_legacy_financial_reconciliations rc ON rc.nurse_id=l.nurse_id WHERE l.nurse_id=$1`,[nurseId]),
       this.accountStatus(q,nurseId),
     ]);
     return {
-      items:accounts.rows,
+      items:accounts.filter(row => row.id !== null),
       legacy:legacy.rows[0] ?? null,
       status:operationalAccount.configured?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
       operationalAccount,

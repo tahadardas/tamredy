@@ -54,8 +54,10 @@ class FinancialCenterScreen extends StatelessWidget {
                             TamCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text('حساب ${account['currencyCode']}', style: aeroText(size: 15, weight: FontWeight.w800)),
                               KeyValueRow('الرصيد المسبق', _money(account['prepaidBalance'],account['currencyCode'])),
-                              KeyValueRow('المحجوز', _money(account['reservedBalance'],account['currencyCode'])),
-                              KeyValueRow('المتاح', _money(account['availableBalance'],account['currencyCode'])),
+                              KeyValueRow('المسبق المحجوز', _money(account['reservedPrepaid'],account['currencyCode'])),
+                              KeyValueRow('الائتمان المحجوز', _money(account['reservedCredit'],account['currencyCode'])),
+                              KeyValueRow('المسبق المتاح', _money(account['availablePrepaid'],account['currencyCode'])),
+                              KeyValueRow('الائتمان المتاح', _money(account['availableCredit'],account['currencyCode'])),
                               KeyValueRow('الحد الائتماني', _money(account['creditLimit'],account['currencyCode'])),
                               if (account['settlementRequired'] == true) const NoticeBox('يحتاج الحساب إلى تسوية'),
                             ])),

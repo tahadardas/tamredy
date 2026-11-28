@@ -7,6 +7,7 @@ type Model=typeof models[number];
 type Account={
   currency_code:string;financial_model:Model;credit_limit:string;prepaid_balance:string;
   reserved_balance:string;balance:string;settlement_required:boolean;version:number;
+  reserved_prepaid:string;reserved_credit:string;available_prepaid:string;available_credit:string;
   administratively_restricted:boolean;restriction_reason:string|null;
 };
 type Statement={items:Account[];legacyStatus:string|null;legacy:{evidence_reference:string|null}|null;
@@ -74,8 +75,8 @@ export function NurseFinancialAccounts({nurseId}:{nurseId:string}) {
     {statement?.legacyStatus && <p className="hint">يتطلب الحساب التاريخي تسوية موثقة وإثبات العملة.</p>}
     {statement?.legacy?.evidence_reference && <p className="hint">مرجع التسوية التاريخية: {statement.legacy.evidence_reference}</p>}
     {statement && !statement.operationalAccount.configured && <p className="hint">يحتاج الممرض إلى حساب بعملة التشغيل {statement.operationalAccount.currencyCode}.</p>}
-    {statement && !!statement.items.length && <Table head={['العملة','النموذج','حد الائتمان','الرصيد المسبق','المحجوز','المستحقات','الحالة','']}
-      rows={statement.items.map(a=>[a.currency_code,a.financial_model,a.credit_limit,a.prepaid_balance,a.reserved_balance,a.balance,
+    {statement && !!statement.items.length && <Table head={['العملة','النموذج','حد الائتمان','الرصيد المسبق','المسبق المحجوز','الائتمان المحجوز','المسبق المتاح','الائتمان المتاح','المستحقات','الحالة','']}
+      rows={statement.items.map(a=>[a.currency_code,a.financial_model,a.credit_limit,a.prepaid_balance,a.reserved_prepaid,a.reserved_credit,a.available_prepaid,a.available_credit,a.balance,
         a.settlement_required?'موقوف ماليًا':'مهيأ',<button className="pill" onClick={()=>select(a)}>السياسة / التسوية</button>])}/>}
     <div className="form">
       <label>العملة<input dir="ltr" disabled={!!selected} value={currency} onChange={e=>setCurrency(e.target.value.trim().toUpperCase())}/></label>

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
+import { loadCurrencyPositions } from './nurse-financial-positions.js';
 
 @Injectable()
 export class NurseFinancialService {
@@ -62,27 +63,23 @@ export class NurseFinancialService {
     `, [nurseId]);
 
     // 3. Nurse financial account & credit limit
-    const accRes = await this.db.query(`
-      SELECT currency_code, financial_model, credit_limit, prepaid_balance, reserved_balance, settlement_required,
-        greatest(0,prepaid_balance-reserved_balance)::text AS available_balance
-      FROM nurse_financial_currency_accounts
-      WHERE nurse_id = $1 ORDER BY currency_code
-    `, [nurseId]);
+    const currencyPositions = await loadCurrencyPositions(this.db,nurseId);
+    const accounts = currencyPositions.filter(row => row.id !== null);
     const legacy = await this.db.query(
       'SELECT reconciliation_required FROM nurse_financial_accounts WHERE nurse_id=$1', [nurseId],
     );
 
     const hasFinancialAccount = financialAccount.configured;
-    const account = accRes.rows.find(row => row.currency_code===primaryCurrency) ?? {
-      financial_model: 'RECEIVABLES',
+    const account = accounts.find(row => row.currency_code===primaryCurrency) ?? {
       credit_limit: 0,
       prepaid_balance: 0,
-      reserved_balance: 0,
+      reserved_prepaid: 0,
+      available_prepaid: 0,
     };
     const creditLimit = Number(account.credit_limit);
 
     const balancesByCurrency = duesRes.rows.map(r => {
-      const currencyAccount = accRes.rows.find(account => account.currency_code===r.currency_code);
+      const currencyAccount = accounts.find(account => account.currency_code===r.currency_code);
       const creditLimit = Number(currencyAccount?.credit_limit ?? 0);
       const cashHeld = Number(r.cash_held);
       const nursePayable = Number(r.nurse_payable);
@@ -133,11 +130,13 @@ export class NurseFinancialService {
       isFinanciallyBlocked:financialAccount.blocked,
       financialAccount,
       legacyReconciliationRequired: legacy.rows.some(row => row.reconciliation_required),
-      financialAccountsByCurrency: accRes.rows.map(row => ({
+      financialAccountsByCurrency: accounts.map(row => ({
         currencyCode:row.currency_code, financialModel:row.financial_model,
         creditLimit:row.credit_limit,prepaidBalance:row.prepaid_balance,
         reservedBalance:row.reserved_balance,
-        availableBalance:row.available_balance,
+        reservedPrepaid:row.reserved_prepaid,reservedCredit:row.reserved_credit,totalReserved:row.total_reserved,
+        availablePrepaid:row.available_prepaid,availableBalance:row.available_prepaid,
+        outstandingDues:row.outstanding_dues,availableCredit:row.available_credit,
         settlementRequired:row.settlement_required,
       })),
       currencyCode: primaryCurrency,
@@ -169,9 +168,9 @@ export class NurseFinancialService {
         limitUtilizationPercent: creditLimit > 0 ? Math.min(100, Math.round((primaryDues.outstandingDues / creditLimit) * 100)) : 0,
       },
       prepaid: {
-        availableBalance: Number(account.prepaid_balance) - Number(account.reserved_balance),
-        totalBalance: Number(account.prepaid_balance),
-        reservedBalance: Number(account.reserved_balance),
+        availableBalance: account.available_prepaid,
+        totalBalance: account.prepaid_balance,
+        reservedBalance: account.reserved_prepaid,
       },
       recentVisits: recentVisits.rows,
     };
