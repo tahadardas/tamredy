@@ -17,6 +17,11 @@ interface OperationalAccountStatus {
   requiresAdministrativeAction: boolean;
 }
 export const financialCurrency = /^[A-Z][A-Z0-9_]{2,15}$/;
+export const operationalFinancialModels = {
+  RECEIVABLES: {available:true, reasonCode:null},
+  PREPAID: {available:false, reasonCode:'PREPAID_FUNDING_NOT_AVAILABLE'},
+  HYBRID: {available:false, reasonCode:'PREPAID_FUNDING_NOT_AVAILABLE'},
+} as const satisfies Record<FinancialModel,{available:boolean;reasonCode:string|null}>;
 interface Policy {
   currencyCode: string;
   financialModel: FinancialModel;
@@ -52,6 +57,13 @@ export class NurseFinancialAccountService {
     if (!configured) return {status:'FINANCIAL_SETUP_REQUIRED' as const};
     const policy = readFinancialPolicy(configured);
     if (!policy) throw new BadRequestException({code:'INVALID_FINANCIAL_ACCOUNT_POLICY'});
+    const registered = await this.getAccount(q,nurseId,policy.currencyCode);
+    if (!registered && policy.currencyCode === CASH_CURRENCY_CODE &&
+        !operationalFinancialModels[policy.financialModel].available) {
+      if (explicit) conflict('PREPAID_FUNDING_NOT_AVAILABLE');
+      return {status:'FINANCIAL_SETUP_REQUIRED' as const};
+    }
+    if (!explicit && policy.currencyCode !== CASH_CURRENCY_CODE) return {status:'FINANCIAL_SETUP_REQUIRED' as const};
     const inserted = await q.query(`INSERT INTO nurse_financial_currency_accounts(
       nurse_id,currency_code,financial_model,prepaid_balance,reserved_balance,credit_limit,
       settlement_required,created_by,updated_by)
@@ -87,6 +99,7 @@ export class NurseFinancialAccountService {
       legacy:legacy.rows[0] ?? null,
       status:operationalAccount.configured?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
       operationalAccount,
+      operationalModels:operationalFinancialModels,
       legacyStatus:legacy.rows[0]?.reconciliation_required?'LEGACY_RECONCILIATION_REQUIRED':null,
     };
   }
@@ -97,6 +110,8 @@ export class NurseFinancialAccountService {
       throw new BadRequestException({code:'INVALID_FINANCIAL_ACCOUNT_POLICY'});
     const present=await this.getAccount(q,nurseId,currencyCode,true);
     if (!present) missing();
+    if (currencyCode === CASH_CURRENCY_CODE && policy.financialModel !== present.financial_model &&
+        !operationalFinancialModels[policy.financialModel].available) conflict('PREPAID_FUNDING_NOT_AVAILABLE');
     const changed=await q.query(`UPDATE nurse_financial_currency_accounts SET
       financial_model=$4,credit_limit=$5,administratively_restricted=$6,restriction_reason=$7,
       version=version+1,updated_by=$8,updated_at=statement_timestamp()

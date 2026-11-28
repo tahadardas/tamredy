@@ -9,7 +9,9 @@ type Account={
   reserved_balance:string;balance:string;settlement_required:boolean;version:number;
   administratively_restricted:boolean;restriction_reason:string|null;
 };
-type Statement={items:Account[];legacyStatus:string|null;legacy:{evidence_reference:string|null}|null};
+type Statement={items:Account[];legacyStatus:string|null;legacy:{evidence_reference:string|null}|null;
+  operationalAccount:{currencyCode:string;configured:boolean};
+  operationalModels:Record<Model,{available:boolean;reasonCode:string|null}>};
 const currencyPattern=/^[A-Z][A-Z0-9_]{2,15}$/;
 const moneyPattern=/^\d{1,16}(?:\.\d{1,2})?$/;
 
@@ -29,6 +31,8 @@ export function NurseFinancialAccounts({nurseId}:{nurseId:string}) {
   const inFlight=useRef(false);
   const attempts=useRef(new Map<string,string>());
   const load=useCallback(async()=>{setStatement(await getJson(endpoint));},[endpoint]);
+  const modelUnavailable = (value:Model) => currency === statement?.operationalAccount.currencyCode &&
+    value !== selected?.financial_model && !statement.operationalModels[value].available;
   useEffect(()=>{void load().catch((e:Error)=>setError(e.message));},[load]);
   function select(account:Account|null) {
     setSelected(account);
@@ -54,7 +58,7 @@ export function NurseFinancialAccounts({nurseId}:{nurseId:string}) {
     finally {inFlight.current=false;setBusy(false);}
   }
   function save() {
-    if(!currencyPattern.test(currency)||!moneyPattern.test(limit)||(restricted&&!reason.trim()))return;
+    if(!currencyPattern.test(currency)||!moneyPattern.test(limit)||modelUnavailable(model)||(restricted&&!reason.trim()))return;
     if(!selected){
       void mutate('POST',endpoint,{currencyCode:currency,financialModel:model,creditLimit:limit});
       return;
@@ -69,13 +73,14 @@ export function NurseFinancialAccounts({nurseId}:{nurseId:string}) {
     {error && <p role="alert" className="hint err">{error}</p>}
     {statement?.legacyStatus && <p className="hint">يتطلب الحساب التاريخي تسوية موثقة وإثبات العملة.</p>}
     {statement?.legacy?.evidence_reference && <p className="hint">مرجع التسوية التاريخية: {statement.legacy.evidence_reference}</p>}
-    {statement && !statement.items.length && <p className="hint">يحتاج الممرض إلى استكمال الإعداد المالي.</p>}
+    {statement && !statement.operationalAccount.configured && <p className="hint">يحتاج الممرض إلى حساب بعملة التشغيل {statement.operationalAccount.currencyCode}.</p>}
     {statement && !!statement.items.length && <Table head={['العملة','النموذج','حد الائتمان','الرصيد المسبق','المحجوز','المستحقات','الحالة','']}
       rows={statement.items.map(a=>[a.currency_code,a.financial_model,a.credit_limit,a.prepaid_balance,a.reserved_balance,a.balance,
         a.settlement_required?'موقوف ماليًا':'مهيأ',<button className="pill" onClick={()=>select(a)}>السياسة / التسوية</button>])}/>}
     <div className="form">
       <label>العملة<input dir="ltr" disabled={!!selected} value={currency} onChange={e=>setCurrency(e.target.value.trim().toUpperCase())}/></label>
-      <label>النموذج المالي<select value={model} onChange={e=>setModel(e.target.value as Model)}>{models.map(m=><option key={m}>{m}</option>)}</select></label>
+      <label>النموذج المالي<select value={model} onChange={e=>setModel(e.target.value as Model)}>{models.map(m=><option key={m} disabled={modelUnavailable(m)}>{m}</option>)}</select></label>
+      {currency === statement?.operationalAccount.currencyCode && <p className="hint">يتطلب تفعيل الرصيد المسبق مسار تمويل معتمدًا. للحسابات التشغيلية الجديدة، اختر المستحقات وحد الائتمان المعتمد.</p>}
       <label>حد الائتمان<input dir="ltr" inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)}/></label>
       {selected && <>
         <label><input type="checkbox" checked={restricted} onChange={e=>setRestricted(e.target.checked)}/> حظر مالي إداري</label>
@@ -83,7 +88,7 @@ export function NurseFinancialAccounts({nurseId}:{nurseId:string}) {
       </>}
     </div>
     <div className="actions">
-      <button className="pill on" disabled={busy||!currencyPattern.test(currency)||!moneyPattern.test(limit)||(restricted&&!reason.trim())} onClick={save}>{selected?'حفظ السياسة':'تهيئة الحساب'}</button>
+      <button className="pill on" disabled={busy||!currencyPattern.test(currency)||!moneyPattern.test(limit)||modelUnavailable(model)||(restricted&&!reason.trim())} onClick={save}>{selected?'حفظ السياسة':'تهيئة الحساب'}</button>
       {selected && <button className="pill" disabled={busy} onClick={()=>select(null)}>حساب جديد</button>}
     </div>
     {selected && statement?.legacyStatus && <>
