@@ -5,6 +5,7 @@ import { AvailabilityDto } from '../common/dto.js';
 import { conflict, missing } from '../common/errors.js';
 import { PageArgs, makePage } from '../common/pagination.js';
 import { DuesService } from '../pricing/fees.service.js';
+import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
 import { LiveLocationService } from '../live-location/live-location.service.js';
 import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
 import { AssignmentLocationAuthorizationService } from '../requests/assignment-location-authorization.service.js';
@@ -26,7 +27,7 @@ export class NursesService {
       if(!n) missing();
       if(dto.availability==='AVAILABLE') {
         if(!n.verified) conflict('NURSE_NOT_VERIFIED');
-        const finance=await this.finance.accountStatus(c,n.id);
+        const finance=await this.finance.accountStatus(c,n.id,CASH_CURRENCY_CODE);
         if(!finance.configured) conflict('FINANCIAL_SETUP_REQUIRED');
         if(finance.blocked) conflict('SETTLEMENT_REQUIRED');
         const valid=await c.query(`SELECT 1 FROM nurse_credentials WHERE nurse_id=$1 AND approved=true AND expires_at>now()`,[n.id]);

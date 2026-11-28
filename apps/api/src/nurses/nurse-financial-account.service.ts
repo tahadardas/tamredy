@@ -2,11 +2,20 @@ import { createHash } from 'node:crypto';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { conflict, missing } from '../common/errors.js';
+import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
 import type { Q } from '../pricing/fees.service.js';
 import { fromMinor, toMinor } from '../wallet/ledger.service.js';
 
 export const financialModels = ['RECEIVABLES', 'PREPAID', 'HYBRID'] as const;
 export type FinancialModel = typeof financialModels[number];
+interface OperationalAccountStatus {
+  currencyCode: string;
+  configured: boolean;
+  blocked: boolean;
+  reasonCodes: string[];
+  financialModel: FinancialModel | null;
+  requiresAdministrativeAction: boolean;
+}
 export const financialCurrency = /^[A-Z][A-Z0-9_]{2,15}$/;
 interface Policy {
   currencyCode: string;
@@ -63,7 +72,7 @@ export class NurseFinancialAccountService {
 
   async listAccounts(q: Q,nurseId:string) {
     if (!(await q.query('SELECT id FROM nurses WHERE id=$1',[nurseId])).rowCount) missing();
-    const [accounts,legacy] = await Promise.all([
+    const [accounts,legacy,operationalAccount] = await Promise.all([
       q.query(`SELECT a.*,coalesce((SELECT sum(e.debit_amount-e.credit_amount)
         FROM financial_ledger_entries e WHERE e.currency=a.currency_code AND e.account_id IN
         ('CASH_HELD_BY_NURSE:'||a.nurse_id::text,'NURSE_PAYABLE:'||a.nurse_id::text)),0)::text AS balance
@@ -71,11 +80,13 @@ export class NurseFinancialAccountService {
       q.query(`SELECT l.reconciliation_required,l.prepaid_balance,l.reserved_balance,
         rc.currency_code,rc.evidence_reference,rc.reconciled_at FROM nurse_financial_accounts l
         LEFT JOIN nurse_legacy_financial_reconciliations rc ON rc.nurse_id=l.nurse_id WHERE l.nurse_id=$1`,[nurseId]),
+      this.accountStatus(q,nurseId),
     ]);
     return {
       items:accounts.rows,
       legacy:legacy.rows[0] ?? null,
-      status:accounts.rowCount?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
+      status:operationalAccount.configured?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
+      operationalAccount,
       legacyStatus:legacy.rows[0]?.reconciliation_required?'LEGACY_RECONCILIATION_REQUIRED':null,
     };
   }
@@ -144,10 +155,24 @@ export class NurseFinancialAccountService {
     return result.rows[0]?.reasons ?? ['FINANCIAL_SETUP_REQUIRED'];
   }
 
-  async accountStatus(q: Q,nurseId:string) {
-    const states=(await q.query(`SELECT settlement_required
-      FROM nurse_financial_currency_accounts WHERE nurse_id=$1`,[nurseId])).rows;
-    return {configured:states.length>0,blocked:states.length>0 && states.every(row=>row.settlement_required===true)};
+  async accountStatus(q: Q,nurseId:string,currencyCode: string = CASH_CURRENCY_CODE): Promise<OperationalAccountStatus> {
+    const {rows} = await q.query(`SELECT a.id,a.currency_code,a.financial_model,a.settlement_required,
+      a.administratively_restricted,a.credit_limit,a.prepaid_balance,
+      nurse_financial_account_reasons($1,$2) AS reason_codes
+      FROM (SELECT $1::uuid AS nurse_id,$2::text AS currency_code) requested
+      LEFT JOIN nurse_financial_currency_accounts a USING (nurse_id,currency_code)`,[nurseId,currencyCode]);
+    const account = rows[0];
+    const reasonCodes: string[] = account.reason_codes;
+    return {
+      currencyCode,
+      configured: account.id !== null,
+      blocked: reasonCodes.length > 0,
+      reasonCodes,
+      financialModel: account.financial_model,
+      requiresAdministrativeAction: reasonCodes.some(code => [
+        'FINANCIAL_SETUP_REQUIRED', 'ADMINISTRATIVE_RESTRICTION', 'LEGACY_RECONCILIATION_REQUIRED',
+      ].includes(code)),
+    };
   }
 
   async allocateCommissionSettlement(q: Q,accountId:string,transactionId:string,payment:bigint) {

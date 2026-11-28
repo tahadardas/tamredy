@@ -1,9 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
+import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
 
 @Injectable()
 export class NurseFinancialService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly db: DbService, private readonly finance: NurseFinancialAccountService) {}
 
   private async getNurseId(userId: string): Promise<string> {
     const res = await this.db.query(`SELECT id FROM nurses WHERE user_id = $1`, [userId]);
@@ -33,7 +34,8 @@ export class NurseFinancialService {
       GROUP BY cr.currency_code
     `, [nurseId]);
 
-    const primaryCurrency = process.env.ACCOUNTING_CURRENCY_CODE ?? null;
+    const financialAccount = await this.finance.accountStatus(this.db,nurseId);
+    const primaryCurrency = financialAccount.currencyCode;
     const stats = statsRes.rows.find(r => r.currency_code === primaryCurrency) ?? {
       currency_code: primaryCurrency,
       today_net_earnings: 0,
@@ -70,7 +72,7 @@ export class NurseFinancialService {
       'SELECT reconciliation_required FROM nurse_financial_accounts WHERE nurse_id=$1', [nurseId],
     );
 
-    const hasFinancialAccount = (accRes.rowCount ?? 0) > 0;
+    const hasFinancialAccount = financialAccount.configured;
     const account = accRes.rows.find(row => row.currency_code===primaryCurrency) ?? {
       financial_model: 'RECEIVABLES',
       credit_limit: 0,
@@ -128,7 +130,8 @@ export class NurseFinancialService {
     return {
       hasFinancialAccount,
       financialStatus:hasFinancialAccount?'FINANCIAL_CONFIGURED':'FINANCIAL_SETUP_REQUIRED',
-      isFinanciallyBlocked:accRes.rows.length>0 && accRes.rows.every(row=>row.settlement_required===true),
+      isFinanciallyBlocked:financialAccount.blocked,
+      financialAccount,
       legacyReconciliationRequired: legacy.rows.some(row => row.reconciliation_required),
       financialAccountsByCurrency: accRes.rows.map(row => ({
         currencyCode:row.currency_code, financialModel:row.financial_model,
@@ -138,7 +141,7 @@ export class NurseFinancialService {
         settlementRequired:row.settlement_required,
       })),
       currencyCode: primaryCurrency,
-      financialModel: account.financial_model,
+      financialModel: financialAccount.financialModel,
       balancesByCurrency,
       earningsByCurrency: statsRes.rows.map(r => ({
         currencyCode: String(r.currency_code),

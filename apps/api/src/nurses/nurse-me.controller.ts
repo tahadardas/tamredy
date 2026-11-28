@@ -6,6 +6,8 @@ import { DuesService } from '../pricing/fees.service.js';
 import { RequestRecoveryService } from '../requests/request-recovery.service.js';
 import { NurseEligibilityEngine } from '../dispatch/nurse-eligibility.engine.js';
 import { LiveLocationReadService } from '../live-location/live-location-read.service.js';
+import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
+import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
 
 /** Read-only nurse views used by N01, N06, N07 and N09. Amounts are computed
  *  from completed requests; no real balance exists until a licensed provider
@@ -18,6 +20,7 @@ export class NurseMeController {
     private readonly dues: DuesService,
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
     @Optional() private readonly eligibility?: NurseEligibilityEngine,
+    private readonly finance: NurseFinancialAccountService = new NurseFinancialAccountService(),
   ) {}
 
   @Get('summary') async summary(@Request() r: AuthRequest) {
@@ -58,7 +61,7 @@ export class NurseMeController {
       LEFT JOIN cash_collections cc ON cc.visit_id=v.id
       WHERE a.nurse_id=$1 AND v.completed_at IS NOT NULL
       ORDER BY v.completed_at DESC LIMIT 10`, [nurseId]);
-    return {monthsByCurrency:totals.rows,month: totals.rows.find(row=>row.currency_code===process.env.ACCOUNTING_CURRENCY_CODE) ?? {visits: 0, gross: '0', commission: '0', net_due: '0'}, recent: recent.rows, settlementMode: 'ESTIMATE_ONLY'};
+    return {monthsByCurrency:totals.rows,month: totals.rows.find(row=>row.currency_code===CASH_CURRENCY_CODE) ?? {visits: 0, gross: '0', commission: '0', net_due: '0'}, recent: recent.rows, settlementMode: 'ESTIMATE_ONLY'};
   }
 
   /** What the nurse owes the company (or is owed) from cash collected, and the settlement history. */
@@ -67,7 +70,7 @@ export class NurseMeController {
     const n = await this.db.query('SELECT id FROM nurses WHERE user_id=$1', [r.user!.id]);
     if (!n.rowCount) missing();
     const history = await this.db.query(`SELECT s.direction,s.amount,s.note,s.created_at,t.currency_code FROM nurse_settlements s LEFT JOIN financial_transactions t ON t.id=s.transaction_id WHERE s.nurse_id=$1 ORDER BY s.created_at DESC LIMIT 20`, [n.rows[0].id]);
-    return { ...(process.env.ACCOUNTING_CURRENCY_CODE ? await this.dues.balance(this.db,n.rows[0].id,process.env.ACCOUNTING_CURRENCY_CODE) : {}), balancesByCurrency:await this.dues.balancesByCurrency(this.db,n.rows[0].id), history:history.rows };
+    return { ...await this.dues.balance(this.db,n.rows[0].id,CASH_CURRENCY_CODE), balancesByCurrency:await this.dues.balancesByCurrency(this.db,n.rows[0].id), history:history.rows };
   }
 
   @Get('profile') async profile(@Request() r: AuthRequest) {
@@ -108,9 +111,8 @@ export class NurseMeController {
     const skills = await this.db.query(`SELECT s.id, s.title_ar FROM nurse_skills ns JOIN services s ON s.id=ns.service_id WHERE ns.nurse_id=$1 AND ns.approved=true AND s.active=true`, [nurseId]);
     const skillsCount = skills.rowCount ?? 0;
 
-    // Check settlement dues
-    const financialAccounts=await this.db.query('SELECT settlement_required FROM nurse_financial_currency_accounts WHERE nurse_id=$1',[nurseId]);
-    const settlementBlocked = financialAccounts.rows.length>0 && financialAccounts.rows.every(row=>row.settlement_required===true);
+    const financialAccount = await this.finance.accountStatus(this.db,nurseId);
+    const settlementBlocked = financialAccount.configured && financialAccount.blocked;
 
     // Check active assignment
     const active = await this.db.query(`SELECT 1 FROM request_assignments a JOIN care_requests cr ON cr.id=a.request_id WHERE a.nurse_id=$1 AND a.status='ACTIVE' AND cr.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE')`, [nurseId]);
@@ -143,7 +145,7 @@ export class NurseMeController {
     } else if (!credentialsApproved) {
       calculatedStatus = 'VERIFICATION_REQUIRED';
       unmet.push('الترخيص المهني بحاجة إلى اعتماد أو منتهي الصلاحية');
-    } else if (!financialAccounts.rowCount) {
+    } else if (!financialAccount.configured) {
       calculatedStatus = 'FINANCIAL_SETUP_REQUIRED';
       unmet.push('حسابك معتمد طبيًا، ويحتاج إلى استكمال الإعداد المالي من الإدارة.');
     } else if (skillsCount === 0) {
@@ -169,14 +171,17 @@ export class NurseMeController {
     }
 
     const requestEligibility=requestId && this.eligibility ? await this.eligibility.evaluate(nurseId,requestId,{context:'OFFER'}) : null;
-    const eligibilityReasonCodes=requestEligibility?.reasons.map(reason=>reason.code) ?? [
+    const generalReasonCodes = [
       ...(!row.verified?['NURSE_NOT_VERIFIED']:[]),...(!credentialsApproved?['LICENSE_MISSING_OR_EXPIRED']:[]),
-      ...(skillsCount===0?['MISSING_REQUIRED_SKILLS']:[]),...(settlementBlocked?['SETTLEMENT_REQUIRED']:[]),
-      ...(financialAccounts.rowCount===0?['FINANCIAL_SETUP_REQUIRED']:[]),
+      ...(skillsCount===0?['MISSING_REQUIRED_SKILLS']:[]),
       ...(!hasLocation?['LOCATION_REQUIRED']:!isLocationFresh?['LOCATION_STALE']:[]),
       ...(!isLocationAccurate?['LOCATION_INACCURATE']:[]),...(!isHeartbeatFresh?['HEARTBEAT_STALE']:[]),
       ...(hasActiveAssignment?['NURSE_HAS_ACTIVE_EXECUTION']:[]),
     ];
+    const eligibilityReasonCodes = [...new Set([
+      ...(requestEligibility?.reasons.map(reason => reason.code) ?? generalReasonCodes),
+      ...financialAccount.reasonCodes,
+    ])];
     const canReceiveOffers = eligibilityReasonCodes.length===0 && calculatedStatus === 'READY';
 
     return {
@@ -191,6 +196,7 @@ export class NurseMeController {
       skillsCount,
       approvedSkills: skills.rows.map(s => s.title_ar),
       settlementBlocked,
+      financialAccount,
       hasActiveAssignment,
       lastHeartbeatSecondsAgo: row.heartbeat_age_s,
       lastLocationSecondsAgo: effectiveLocationAgeS,
