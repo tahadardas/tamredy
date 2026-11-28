@@ -64,6 +64,7 @@ const _codes = <String, String>{
   'REQUEST_ITEMS_REQUIRE_OUTCOME': 'يجب تحديد نتيجة تنفيذ كل خدمة قبل إنهاء الزيارة',
   'NO_SERVICE_ITEM_COMPLETED': 'لا يمكن إنهاء الزيارة دون تنفيذ خدمة واحدة على الأقل',
   'ARRIVAL_GEOFENCE_FAILED': 'موقعك الحالي بعيد عن عنوان الزيارة؛ أضف سبب الاستثناء للمتابعة',
+  'LIVE_LOCATION_UNAVAILABLE': 'تعذّر التحقق من موقعك الحالي. حدّث موقعك وحاول مجددًا.',
 };
 
 String? nightPolicyMessage(Object? code) =>

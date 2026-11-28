@@ -34,7 +34,7 @@ export class NursesController {
   @Post('offers/:offerId/decline') decline(@Request() r:AuthRequest,@Param('offerId') id:string){requireRole(r.user!,'NURSE');return this.dispatch.decline(r.user!.id,id);}
   @Get('assignments/:id') details(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.nurses.assignmentDetails(r.user!.id,id);}
   @Post('assignments/:id/depart') depart(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'depart');}
-  @Post('assignments/:id/arrive') arrive(@Request() r:AuthRequest,@Param('id') id:string,@Body() dto:ArrivalDto){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'arrive',dto);}
+  @Post('assignments/:id/arrive') arrive(@Request() r:AuthRequest,@Param('id') id:string,@Body() dto:ArrivalDto){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'arrive',{...dto,deviceSessionId:r.user!.deviceSessionId});}
   @Post('assignments/:id/start') start(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'start');}
   @Post('assignments/:id/complete') complete(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'complete');}
   @Post('requests/:requestId/items/:itemId/outcome') itemOutcome(

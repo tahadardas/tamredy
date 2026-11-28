@@ -37,11 +37,11 @@ export class LiveLocationReadService {
     private readonly geo: GeoIndexService,
   ) {}
 
-  async getNurseLocation(nurseId: string, client?: PoolClient): Promise<LiveLocationSnapshot | null> {
+  async getNurseLocation(nurseId: string, client?: PoolClient, expectedSessionId?: string): Promise<LiveLocationSnapshot | null> {
     try {
       const location = await readLiveLocation({nurseId,redis:this.geo.connection,db:client??this.db,
         redisEnabled:this.geo.active,allowPostgresFallback:process.env.LOCATION_POSTGRES_FALLBACK_ENABLED==='true'});
-      if (!location?.sessionId) return null;
+      if (!location?.sessionId || (expectedSessionId && location.sessionId !== expectedSessionId)) return null;
       const sql=`SELECT 1 FROM device_sessions ds JOIN nurses n ON n.user_id=ds.user_id
         WHERE n.id=$1 AND ds.id=$2 AND ds.revoked_at IS NULL`;
       const params=[nurseId,location.sessionId];

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { conflict, gone, missing } from '../common/errors.js';
 import { computeBill, ruleFromRow } from '../pricing/pricing.js';
@@ -10,6 +10,7 @@ import { AssignmentOrchestrator } from './assignment.orchestrator.js';
 import { BillingService } from '../pricing/billing.service.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
 import { LiveLocationReadService, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
+import { validLocation } from '../../../../packages/backend-policy/live-location.mjs';
 
 @Injectable()
 export class DispatchService {
@@ -193,7 +194,7 @@ export class DispatchService {
   }
 
   async transition(userId: string, assignmentId: string, action: 'depart'|'arrive'|'start'|'complete',
-    options?: { geofenceOverrideReason?: string }) {
+    options?: { geofenceOverrideReason?: string; deviceSessionId?: string }) {
     const specs={
       depart:{from:'ASSIGNED',to:'EN_ROUTE',nurse:'EN_ROUTE'},
       arrive:{from:'EN_ROUTE',to:'ARRIVED',nurse:'EN_ROUTE'},
@@ -262,36 +263,21 @@ export class DispatchService {
            FROM care_requests r WHERE r.id=$1`,
           [requestId],
         )).rows[0];
-        const liveLoc = this.liveLocationRead
-          ? await this.liveLocationRead.getNurseLocation(nurseId, c).catch(() => null)
-          : null;
-        let recordedAt: Date | null = liveLoc?.recordedAt ?? null;
-        let accuracyM: number | null = liveLoc?.accuracyMeters ?? null;
-        let distanceM: number | null = (liveLoc && reqCoords)
-          ? Math.round(haversineDistanceMeters(liveLoc.latitude, liveLoc.longitude, Number(reqCoords.patient_lat), Number(reqCoords.patient_lng)))
-          : null;
-        if (!liveLoc) {
-          const location = (await c.query(`SELECT nl.recorded_at,nl.accuracy_m,
-            round(ST_Distance(nl.location,r.location))::int AS distance_m
-            FROM nurse_locations nl JOIN care_requests r ON r.id=$2
-            WHERE nl.nurse_id=$1`, [nurseId,requestId])).rows[0];
-          if (location) {
-            recordedAt = new Date(location.recorded_at);
-            accuracyM = Number(location.accuracy_m);
-            distanceM = Number(location.distance_m);
-          }
-        }
-        const valid = recordedAt !== null && accuracyM !== null && distanceM !== null
-          && recordedAt.getTime() > Date.now() - 120_000
-          && accuracyM <= 150 && distanceM <= 250;
+        const liveLoc = await this.liveLocationRead?.getNurseLocation(nurseId,c,options?.deviceSessionId);
+        if (!liveLoc) throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
+        const distanceM = haversineDistanceMeters(liveLoc.latitude,liveLoc.longitude,
+          Number(reqCoords.patient_lat),Number(reqCoords.patient_lng));
+        const valid = validLocation(liveLoc,120,150) && Number.isFinite(distanceM) && distanceM<=250;
         if (!valid) {
           const overrideReason=options?.geofenceOverrideReason?.trim();
           if (!overrideReason || overrideReason.length<5) conflict('ARRIVAL_GEOFENCE_FAILED');
+          const detail=JSON.stringify({reason:overrideReason,assignmentId,distanceMeters:Math.round(distanceM),
+            accuracyMeters:liveLoc.accuracyMeters,capturedAt:liveLoc.capturedAt.toISOString(),
+            receivedAt:liveLoc.recordedAt.toISOString()});
           await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
-            VALUES($1,$2,'visit.arrival.geofence_override',$3::jsonb)`, [requestId,userId,JSON.stringify({
-            reason:overrideReason,distanceMeters:distanceM ?? null,
-            accuracyMeters:accuracyM ?? null,recordedAt:recordedAt ? recordedAt.toISOString() : null,
-          })]);
+            VALUES($1,$2,'visit.arrival.geofence_override',$3::jsonb)`,[requestId,userId,detail]);
+          await c.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
+            VALUES($1,'visit.arrival.geofence_override','request',$2,$3::jsonb)`,[userId,requestId,detail]);
         }
       }
       if (action === 'start') {

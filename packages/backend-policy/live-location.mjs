@@ -17,7 +17,7 @@ export function validLocation(value,maxAgeSeconds=120,maxAccuracyMeters=100,now=
     && Number.isFinite(value.capturedAt.getTime()) && Number.isFinite(value.recordedAt.getTime())
     && now-value.capturedAt.getTime()<=maxAgeSeconds*1000
     && now-value.recordedAt.getTime()<=maxAgeSeconds*1000
-    && value.capturedAt.getTime()<=now+30000;
+    && value.capturedAt.getTime()<=now+30000 && value.recordedAt.getTime()<=now+30000;
 }
 export async function readLiveLocation({nurseId,redis,db,redisEnabled,allowPostgresFallback}) {
   if (redisEnabled) {
