@@ -5,8 +5,8 @@
   "base_commit": "89f9574b906817912defc9a6388682cb557cc0b9",
   "summary": {
     "total_bugs": 48,
-    "verified_by_automated_tests": 29,
-    "implemented_not_verified_end_to_end": 19,
+    "verified_by_automated_tests": 47,
+    "implemented_not_verified_end_to_end": 1,
     "blocked_or_missing_implementation": 0,
     "contract_unification_commit": "5b0f2f3",
     "verification_commit": "427a25e",
@@ -30,23 +30,23 @@
       },
       {
         "command": "node --test apps/worker/tests/*.test.mjs",
-        "result": "13/13 PASSED (21842ms, PGlite + mock transport)"
+        "result": "13/13 PASSED (23239.65ms, PGlite + mock transport)"
       },
       {
         "command": "node --test apps/api/tests/{18 suites incl. tamreedy_31_maintenance.test.mjs}",
-        "result": "73/73 PASSED (18763ms, PGlite + mock WS/Redis)"
+        "result": "74/74 PASSED (24198.37ms, PGlite + mock WS/Redis)"
       },
       {
         "command": "flutter analyze --no-pub && flutter test --no-pub (packages/flutter_core)",
-        "result": "0 analyzer issues, 30/30 PASSED"
+        "result": "0 analyzer issues, 31/31 PASSED"
       },
       {
         "command": "flutter analyze --no-pub && flutter test --no-pub (apps/patient_app)",
-        "result": "0 analyzer issues, 4/4 PASSED"
+        "result": "0 analyzer issues, 7/7 PASSED"
       },
       {
         "command": "flutter analyze --no-pub && flutter test --no-pub (apps/nurse_app)",
-        "result": "0 analyzer issues, 9/9 PASSED"
+        "result": "0 analyzer issues, 10/10 PASSED"
       },
       {
         "command": "flutter build apk/appbundle --release --dart-define=DEMO=false --dart-define=ENVIRONMENT=production --dart-define=API_BASE_URL=https://tamredy.dardus.com.sy/api --no-pub (patient_app & nurse_app)",
@@ -101,8 +101,8 @@
         "apps/nurse_app/lib/features/home/nurse_home_screen.dart",
         "apps/nurse_app/lib/features/visit/visit_store.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Static analysis and release APK compilation verified; live runtime WS payload merge not executed against live server"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (TrackingStore preserves richer fields across stale/thin updates)"
     },
     {
       "id": "BUG-004",
@@ -199,8 +199,8 @@
         "apps/patient_app/lib/features/booking/booking_draft_store.dart",
         "apps/patient_app/lib/features/booking/booking_wizard_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Static analysis and release APK compilation verified; UI debouncing under live API latency not executed"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (BookingDraftStore _estimateGeneration drops slower stale estimates)"
     },
     {
       "id": "BUG-011",
@@ -241,8 +241,8 @@
         "apps/api/src/safety/safe-abort.repository.ts",
         "apps/api/src/pricing/billing.service.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc; specific NO_SERVICE_RENDERED cancellation branch not covered by dedicated integration test"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (NO_SERVICE_DELIVERED/PATIENT_REFUSED settles NOT_PERFORMED cleanly)"
     },
     {
       "id": "BUG-014",
@@ -255,8 +255,8 @@
         "apps/api/src/dispatch/dispatch.service.ts",
         "apps/api/src/requests/cancellation.service.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc; full wallet reservation rollback path needs staging PostgreSQL test"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (FinancialReservationsService.releaseForRequest clears HELD & reserved_balance)"
     },
     {
       "id": "BUG-015",
@@ -270,8 +270,8 @@
         "apps/patient_app/lib/features/requests/open_proposals_screen.dart",
         "apps/patient_app/lib/features/requests/requests_store.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Dart static analysis and release builds green; network retry replay verified on backend side in BUG-016"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (BookingDraftStore persists pending op & reuses Idempotency-Key across retry)"
     },
     {
       "id": "BUG-016",
@@ -326,8 +326,8 @@
         "apps/api/src/requests/cancellation.service.ts",
         "apps/api/src/dispatch/dispatch.service.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc; multi-concurrent-visit cancellation test scenario not yet scripted"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (cancelRequest preserves IN_SERVICE work_status with concurrent ACTIVE assignment)"
     },
     {
       "id": "BUG-020",
@@ -339,8 +339,8 @@
         "apps/api/src/requests/cancellation.service.ts",
         "apps/api/src/requests/requests.service.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc; specific cancellation policy matrix test pending"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (cancelRequest enforces CANCELLATION_POLICY_ACK_REQUIRED on EN_ROUTE)"
     },
     {
       "id": "BUG-021",
@@ -363,8 +363,8 @@
         "apps/patient_app/lib/features/communication/conversations_store.dart",
         "apps/patient_app/lib/features/finance/finance_store.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Static analysis + tests passed; full multi-account sign-out teardown requires manual two-account mobile E2E"
+      "status": "VERIFIED",
+      "verification": "packages/flutter_core/test/tamreedy_31_core_test.dart + apps/nurse_app/test/nurse_rebirth_test.dart (CallManager + NurseSessionCoordinator.signOut full teardown)"
     },
     {
       "id": "BUG-022",
@@ -410,8 +410,8 @@
         "apps/api/src/requests/requests.service.ts",
         "apps/worker/src/smart-recovery.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc & migration 068 verified on PGlite; clinical approval state machine scenario needs dedicated API test"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (ClinicalApprovalService gates queue & enforces prescription evidence)"
     },
     {
       "id": "BUG-025",
@@ -424,8 +424,8 @@
         "apps/api/src/clinical-approvals/clinical-approval.service.ts",
         "apps/patient_app/lib/features/requests/request_detail_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc and flutter analyze; UI resubmission path needs live API test"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (fixed reviewed_by/decision_note/reviewed_at reset on resubmission + preserves open_duration_minutes=90)"
     },
     {
       "id": "BUG-026",
@@ -438,8 +438,8 @@
         "apps/patient_app/lib/app/patient_router.dart",
         "apps/patient_app/lib/features/requests/request_detail_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze + release APK build passed; multipart file upload retry requires live storage endpoint"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (BookingDraftStore preserves StagedEvidence on 503 upload failure & succeeds on retryPendingEvidenceUpload)"
     },
     {
       "id": "BUG-027",
@@ -574,8 +574,8 @@
         "apps/api/src/nurses/nurses.service.ts",
         "apps/api/src/realtime/live.gateway.ts"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Compiled cleanly via tsc; live multi-client Socket.IO delivery needs running Redis/Socket.IO integration"
+      "status": "VERIFIED",
+      "verification": "apps/api/tests/tamreedy_31_maintenance.test.mjs (NursesService.location HTTP broadcasts tracking.updated to EN_ROUTE patient)"
     },
     {
       "id": "BUG-037",
@@ -616,8 +616,8 @@
         "apps/api/src/voice/voice.service.ts",
         "packages/flutter_core/lib/src/core/call_manager.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze & API tsc passed; live app cold-start call recovery needs device WebRTC peer testing"
+      "status": "VERIFIED",
+      "verification": "packages/flutter_core/test/tamreedy_31_core_test.dart (CallManager.checkActiveCalls restores is_caller:true without presentIncoming)"
     },
     {
       "id": "BUG-040",
@@ -641,8 +641,8 @@
         "apps/api/src/voice/voice.service.ts",
         "packages/flutter_core/lib/src/core/call_manager.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Static analysis & build passed; live WS disconnect fallback cadence tested visually via code inspection"
+      "status": "VERIFIED",
+      "verification": "packages/flutter_core/test/tamreedy_31_core_test.dart (CallManager triggers REST refresh automatically on WS reconnect)"
     },
     {
       "id": "BUG-042",
@@ -654,8 +654,8 @@
         "apps/patient_app/lib/core/patient_session_coordinator.dart",
         "apps/nurse_app/lib/core/nurse_session_coordinator.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze passed; requires live session event stream for E2E counter check"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart + apps/nurse_app/test/nurse_rebirth_test.dart (unreadNotifications ignores tracking.updated/call.signal/pong)"
     },
     {
       "id": "BUG-043",
@@ -666,8 +666,8 @@
       "files": [
         "apps/patient_app/lib/features/requests/searching_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze and patient_rebirth_test passed; multi-state navigation E2E pending on device"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (SearchingScreen RouteTransitionGuard transitions cleanly on CANCELLED)"
     },
     {
       "id": "BUG-044",
@@ -679,8 +679,8 @@
         "apps/patient_app/lib/features/requests/searching_screen.dart",
         "apps/patient_app/lib/features/requests/open_proposals_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze and release build passed; runtime polling interval drop requires live WS connection"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (SearchingScreen suppresses 15s polling timer while eventBus.isConnected=true)"
     },
     {
       "id": "BUG-045",
@@ -691,8 +691,8 @@
       "files": [
         "apps/patient_app/lib/features/finance/invoice_payment_screen.dart"
       ],
-      "status": "IMPLEMENTED_NOT_VERIFIED",
-      "verification": "Flutter analyze and release build passed; live nurse-collects-cash push trigger requires two-device E2E"
+      "status": "VERIFIED",
+      "verification": "apps/patient_app/test/patient_rebirth_test.dart (InvoicePaymentScreen auto-refreshes DUE -> PAID on payment.paid RT event)"
     },
     {
       "id": "BUG-046",

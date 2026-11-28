@@ -1,7 +1,45 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 
+class _MockCallApi extends TamreedyApi {
+  int getListCalls = 0;
+  int getMapCalls = 0;
+
+  @override
+  Future<List<dynamic>> getList(String path, {CancelToken? cancelToken}) async {
+    getListCalls++;
+    if (path == '/v1/calls/active/mine') {
+      return [
+        {
+          'id': 'call-out-1',
+          'request_id': 'req-1',
+          'is_caller': true,
+          'call_status': 'RINGING',
+          'receiver_name': 'ممرض طارق',
+          'ice_servers': <dynamic>[],
+        },
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  Future<Map<String, dynamic>> getMap(String path, {CancelToken? cancelToken}) async {
+    getMapCalls++;
+    if (path == '/v1/calls/call-out-1') {
+      return {
+        'id': 'call-out-1',
+        'call_status': 'ACCEPTED',
+        'signals': <dynamic>[],
+      };
+    }
+    return const {};
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('TypedAssignmentSnapshot separates assignment_status from request_status (BUG-001)', () {
     final activeSnap = TypedAssignmentSnapshot.fromJson({
       'assignment_id': 'a-1',
@@ -135,6 +173,37 @@ void main() {
     );
     await Future<void>.delayed(Duration.zero);
     expect(cm.phase, CallPhase.connecting);
+    expect(cm.elapsedSeconds, 0);
+  });
+
+  test('CallManager checkActiveCalls restores outgoing call without isIncoming & resetForSessionChange clears state (BUG-021/039/041)', () async {
+    final bus = RealtimeEventBus();
+    final api = _MockCallApi();
+    final cm = CallManager(api: api, eventBus: bus);
+    addTearDown(() {
+      cm.dispose();
+      bus.dispose();
+    });
+
+    await cm.checkActiveCalls(defaultPeerName: 'ممرض', defaultPeerRole: 'ممرض مرخص');
+    expect(cm.callId, 'call-out-1');
+    expect(cm.isIncoming, false);
+    expect(cm.peerName, 'ممرض طارق');
+    expect(cm.overlayVisible, true);
+    expect(cm.phase, CallPhase.ringing);
+
+    // BUG-041: WS connection state restore triggers REST resync automatically
+    final prevMapCalls = api.getMapCalls;
+    bus.setConnected(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(api.getMapCalls, greaterThan(prevMapCalls));
+    expect(cm.phase, CallPhase.accepted);
+
+    // BUG-021: Full reset on session change / sign-out
+    await cm.resetForSessionChange();
+    expect(cm.callId, isNull);
+    expect(cm.phase, CallPhase.idle);
+    expect(cm.overlayVisible, false);
     expect(cm.elapsedSeconds, 0);
   });
 }

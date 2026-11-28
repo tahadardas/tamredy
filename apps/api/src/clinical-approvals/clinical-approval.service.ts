@@ -34,7 +34,7 @@ export class ClinicalApprovalService {
         [requestId,patientUserId,dto.evidenceType,saved.storageKey,file.originalname,saved.mime,saved.size,saved.sha256])).rows[0];
         if (request.clinical_approval_status === 'REJECTED') {
           await client.query(
-            `UPDATE request_clinical_reviews SET status='PENDING', version=version+1 WHERE request_id=$1`,
+            `UPDATE request_clinical_reviews SET status='PENDING', reviewed_by=NULL, decision_note=NULL, reviewed_at=NULL, version=version+1 WHERE request_id=$1`,
             [requestId],
           );
           await client.query(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
@@ -128,5 +129,37 @@ void main() {
     await tester.tap(submitFinder);
     await tester.pump();
     expect(find.text('يرجى تحديد نتيجة التنفيذ لهذه الخدمة'), findsOneWidget);
+  });
+
+  test('NurseSessionCoordinator isolates non-notification events, VisitStore preserves active state, and signOut clears session (BUG-003/021/042)', () async {
+    final session = _buildMockNurseSession();
+    addTearDown(session.dispose);
+
+    // BUG-042: high-frequency telemetry / signals must not bump unreadNotifications
+    session.eventBus.emit(eventId: 'n-t1', type: 'tracking.updated', payload: {});
+    session.eventBus.emit(eventId: 'n-s1', type: 'call.signal', payload: {});
+    session.eventBus.emit(eventId: 'n-p1', type: 'pong', payload: {});
+    await Future<void>.delayed(Duration.zero);
+    expect(session.unreadNotifications.value, 0);
+    session.eventBus.emit(eventId: 'n-off', type: 'offer.created', payload: {'offerId': 'o1', 'requestId': 'r1'});
+    await Future<void>.delayed(Duration.zero);
+    expect(session.unreadNotifications.value, 1);
+
+    // Set active visit state then verify signOut wipes all sensitive state (BUG-021)
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    session.visit.requestId = 'req-active-1';
+    session.visit.assignmentId = 'assn-active-1';
+    session.visit.phase = NurseVisitPhase.enRoute;
+    await session.signOut();
+    expect(session.unreadNotifications.value, 0);
+    expect(session.nurseFullName, isEmpty);
+    expect(session.visit.requestId, isNull);
+    expect(session.visit.assignmentId, isNull);
+    expect(session.visit.phase, NurseVisitPhase.idle);
+    expect(session.offers.activeOffer, isNull);
   });
 }
