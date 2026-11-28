@@ -1,0 +1,144 @@
+name: Production release gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/tamreedy-rc4-release-gate]
+permissions:
+  contents: read
+concurrency:
+  group: production-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  backend:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgis/postgis:18-3.7
+        env:
+          POSTGRES_USER: rc2_test
+          POSTGRES_PASSWORD: isolated_ci_only
+          POSTGRES_DB: tamreedy_test_rc2
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U rc2_test -d tamreedy_test_rc2"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      NODE_ENV: test
+      TEST_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_rc2
+      TEST_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - run: npm install --global pnpm@10.14.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm --filter @tamreedy/api build
+      - run: pnpm --filter @tamreedy/worker build
+      - run: pnpm --filter @tamreedy/admin build
+      - name: Migrate isolated PostgreSQL and prepare upgrade database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+          PGPASSWORD: isolated_ci_only
+        run: |
+          node infra/db/migrate.mjs
+          psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc2'
+      - name: Full API, Redis and PostgreSQL fresh/upgrade regression
+        run: |
+          set -o pipefail
+          pnpm exec node --test --test-concurrency=2 apps/api/tests/*.test.mjs | tee backend-results.txt
+          if grep -E '^ℹ skipped [1-9]' backend-results.txt; then exit 1; fi
+      - name: 100 concurrent acceptors and cancel/accept consistency
+        run: pnpm exec node --test apps/api/tests/concurrency.integration.mjs
+      - name: Full worker regression
+        run: pnpm exec node --test --test-concurrency=2 apps/worker/tests/*.test.mjs
+      - name: Cross-application event routing and 500 authenticated Socket.IO sessions
+        env:
+          RUN_RC2_SOCKET_LOAD: 'true'
+        run: pnpm exec node --test apps/api/tests/rc2-socket-load.integration.mjs
+  flutter:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exact Flutter SDK used for local verification
+        run: |
+          git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics
+      - name: Core, patient and nurse analysis and tests
+        run: |
+          for package in packages/flutter_core apps/patient_app apps/nurse_app; do
+            (cd "$package" && flutter pub get && flutter analyze --no-pub && flutter test --no-pub)
+          done
+  release-package:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release scripts and synthetic validation cases
+        run: |
+          for script in infra/docker/build-sequential.sh infra/docker/release/*.sh; do
+            bash -n "$script"
+          done
+          python3 -B scripts/test-rc3-release.py
+      - name: Validate rendered production Compose without starting services
+        env:
+          POSTGRES_PASSWORD: synthetic-postgres
+          REDIS_PASSWORD: synthetic-redis
+          JWT_SECRET: synthetic-rc4-fixture-not-a-credential
+          DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+          ALLOWED_ORIGINS: https://test.invalid
+          TURN_REALM: turn.test.invalid
+          TURN_EXTERNAL_IP: 192.0.2.1
+          TURN_SHARED_SECRET: synthetic-turn
+          TURN_TLS_DIR: /tmp/rc4-synthetic-turn
+          TURN_URLS: turns:turn.test.invalid:5349
+          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc4-synthetic-fcm.json
+          LIVE_LOCATION_REDIS_ENABLED: 'true'
+          LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
+          OPEN_MARKETPLACE_ENABLED: 'true'
+          OPEN_DISPATCH_ENABLED: 'true'
+          PUSH_ENABLED: 'true'
+          VOICE_ENABLED: 'false'
+          TAMREEDY_API_IMAGE: tamreedy-api:rc4-000000000000
+          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc4-000000000000
+          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc4-000000000000
+        run: |
+          printf '%s\n' '{"project_id":"fixture","client_email":"fixture@test.invalid","private_key":"synthetic"}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
+          compose=(docker compose -p tamreedy -f infra/docker/docker-compose.prod.yml -f infra/docker/release/images.override.yml)
+          "${compose[@]}" config --format json | python3 infra/docker/release/release-checks.py compose tamreedy_uploads
+          if OPEN_MARKETPLACE_ENABLED=false "${compose[@]}" config --format json | python3 infra/docker/release/release-checks.py compose tamreedy_uploads; then
+            echo 'Invalid Open Dispatch flag combination passed'
+            exit 1
+          fi
+      - name: Build and verify source archives from this commit
+        run: |
+          out="$RUNNER_TEMP/rc4-transfer"
+          extracted="$RUNNER_TEMP/rc4-extracted"
+          python3 scripts/package-rc3-source.py "$PWD" "$out" "$GITHUB_SHA" source-build
+          mkdir "$extracted"
+          cd "$out"
+          cp SERVER_BUNDLE_EVIDENCE.json RELEASE_MANIFEST.json
+          sha256sum tamreedy-server.tar.gz tamreedy-server.zip RELEASE_MANIFEST.json > SHA256SUMS.txt
+          tar -xzf tamreedy-server.tar.gz -C "$extracted"
+          python3 "$extracted/infra/docker/release/release-checks.py" bundle "$out/RELEASE_MANIFEST.json" "$extracted" "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamreedy-rc4-server-source
+          path: |
+            ${{ runner.temp }}/rc4-transfer/tamreedy-server.tar.gz
+            ${{ runner.temp }}/rc4-transfer/tamreedy-server.zip
+            ${{ runner.temp }}/rc4-transfer/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc4-transfer/SHA256SUMS.txt
+          if-no-files-found: error
