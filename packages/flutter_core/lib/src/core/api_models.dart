@@ -608,7 +608,7 @@ class TypedNurseOffer {
   final String requestId;
   final String serviceTitle;
   final String area;
-  final int distanceMeters;
+  final int? distanceMeters;
   final int expectedMinutes;
   final int priceAmount;
   final int nurseShare;
@@ -650,7 +650,7 @@ class TypedNurseOffer {
     required this.serverNow,
   });
 
-  double get distanceKm => distanceMeters / 1000.0;
+  double? get distanceKm => distanceMeters==null?null:distanceMeters!/1000.0;
 
   Duration remainingFrom(DateTime localNow, Duration serverOffset) {
     final adjustedNow = localNow.add(serverOffset);
@@ -671,7 +671,7 @@ class TypedNurseOffer {
       requestId: '${j['request_id'] ?? j['requestId'] ?? ''}',
       serviceTitle: '${j['title_ar'] ?? j['service_title'] ?? 'طلب تمريض'}',
       area: '${j['area'] ?? j['approximate_area'] ?? 'ضمن نطاق الخدمة'}',
-      distanceMeters: (num.tryParse('${j['distance_m'] ?? 0}') ?? 0).round(),
+      distanceMeters: num.tryParse('${j['distanceMeters'] ?? j['distance_m'] ?? ''}')?.round(),
       expectedMinutes: int.tryParse('${j['totalExpectedMinutes'] ?? j['expected_minutes']}') ?? 30,
       priceAmount: price,
       nurseShare: share == null ? -1 : _moneyMajor(share),

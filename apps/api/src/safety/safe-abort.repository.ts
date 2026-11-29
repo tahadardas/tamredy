@@ -56,7 +56,7 @@ export class SafeAbortRepository {
       WHERE id=$1`, [assignment]);
     await client.query(`UPDATE care_requests SET status='ESCALATED',version=version+1,updated_at=now()
       WHERE id=$1`, [requestId]);
-    await this.reservations.releaseForRequest(client, requestId, 'SAFE_ABORT', actor);
+    await this.reservations.releaseForRequest(client, requestId, 'SAFE_ABORT',actor,assignment);
     await this.workStatus.restore(client,nurse,true);
     await client.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
       VALUES($1,$2,'visit.interrupted')`, [requestId,actor]);

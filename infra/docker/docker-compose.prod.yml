@@ -18,7 +18,10 @@ x-runtime-env: &runtime-env
   TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
   RATE_LIMIT_OPERATIONS_LOCAL_FALLBACK: ${RATE_LIMIT_OPERATIONS_LOCAL_FALLBACK:-true}
   RATE_LIMIT_GPS_LOCAL_FALLBACK: ${RATE_LIMIT_GPS_LOCAL_FALLBACK:-false}
-  TAMREEDY_RELEASE: ${TAMREEDY_RELEASE:-3.1.0-rc.5}
+  DISPATCH_CONCURRENCY: ${DISPATCH_CONCURRENCY:-2}
+  DISPATCH_IDLE_POLL_MS: ${DISPATCH_IDLE_POLL_MS:-250}
+  DISPATCH_RECONCILE_SECONDS: ${DISPATCH_RECONCILE_SECONDS:-3}
+  TAMREEDY_RELEASE: ${TAMREEDY_RELEASE:-3.1.0-rc.6}
   ACCOUNTING_CURRENCY_CODE: ${ACCOUNTING_CURRENCY_CODE:-SYP_NEW}
 
 x-api-env: &api-env
@@ -118,7 +121,9 @@ services:
     image: tamreedy-api:local
     restart: unless-stopped
     mem_limit: 450m   # one runaway service must not take the whole server down
-    environment: *api-env
+    environment:
+      <<: *api-env
+      DATABASE_POOL_MAX: ${API_DATABASE_POOL_MAX:-20}
     volumes: ["uploads:/data/uploads"]   # staff documents, AES-256-GCM encrypted at rest — back this up
     ports: ["${API_BIND:-127.0.0.1}:${API_PORT:-3000}:3000"]
     depends_on:
@@ -131,6 +136,7 @@ services:
     mem_limit: 250m   # one runaway service must not take the whole server down
     environment:
       <<: *runtime-env
+      DATABASE_POOL_MAX: ${WORKER_DATABASE_POOL_MAX:-10}
       GUARDIAN_ACK_SECONDS: ${GUARDIAN_ACK_SECONDS:-30}
       GUARDIAN_RETENTION_ENABLED: ${GUARDIAN_RETENTION_ENABLED:-false}
       GUARDIAN_CHECKINS_ENABLED: ${GUARDIAN_CHECKINS_ENABLED:-false}

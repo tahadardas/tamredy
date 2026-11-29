@@ -59,14 +59,18 @@ export class NursesService {
         sessionId: dto.sessionId,
         sequenceNumber: dto.sequenceNumber,
         recipientRole: 'PATIENT',
+        senderUserId: userId,
         targetApp: 'PATIENT_APP',
       });
     }
     return result;
   }
   async heartbeat(userId:string) {
-    const result=await this.db.query(`UPDATE nurses SET last_heartbeat_at=now(),updated_at=now()
-      WHERE user_id=$1 AND availability_intent <> 'OFFLINE' RETURNING id,work_status,availability_intent`,[userId]);
+    const result=await this.db.query(`UPDATE nurses n SET last_heartbeat_at=statement_timestamp(),updated_at=statement_timestamp()
+      WHERE n.user_id=$1 AND (n.availability_intent<>'OFFLINE' OR EXISTS(
+        SELECT 1 FROM request_assignments a JOIN care_requests r ON r.id=a.request_id
+        WHERE a.nurse_id=n.id AND a.status='ACTIVE' AND r.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE')
+      )) RETURNING n.id,n.work_status,n.availability_intent`,[userId]);
     if(!result.rowCount) conflict('NURSE_OFFLINE');
     const nurse=result.rows[0];
     if (nurse.work_status==='OFFLINE' && nurse.availability_intent==='AVAILABLE') {

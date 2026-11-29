@@ -160,22 +160,40 @@ class AvailabilityManager extends ChangeNotifier {
   void setActiveAssignment(bool active) {
     if (_hasActiveAssignment == active) return;
     _hasActiveAssignment = active;
+    if (!kDemoMode && active) {
+      _startLoop();
+      unawaited(_sendHeartbeat());
+    } else if (!_intentAvailable) {
+      _stopLoop();
+      _locationChannel.dispose();
+    }
     _reevaluateState();
     notifyListeners();
   }
 
   /// Sets desired availability intent (on/off toggle).
   Future<void> setAvailability(bool available) async {
+    final previousIntent=_intentAvailable;
     _intentAvailable = available;
     if (!available) {
-      _state = NurseReadinessState.offline;
-      _stopLoop();
-      _locationChannel.dispose();
+      if (_hasActiveAssignment) {
+        _reevaluateState();
+      } else {
+        _state=NurseReadinessState.offline;
+        _stopLoop();
+        _locationChannel.dispose();
+      }
       notifyListeners();
       if (!kDemoMode) {
         try {
           await api.put('/v1/nurse/me/availability', {'availability': 'OFFLINE'});
-        } catch (_) {}
+        } catch (_) {
+          _intentAvailable=previousIntent;
+          if (_intentAvailable || _hasActiveAssignment) _startLoop();
+          _reevaluateState();
+          notifyListeners();
+          rethrow;
+        }
       }
       return;
     }
@@ -216,14 +234,18 @@ class AvailabilityManager extends ChangeNotifier {
   /// Reconcile a server-side pause or offline transition without sending another write.
   void applyServerUnavailable() {
     _intentAvailable = false;
-    _state = NurseReadinessState.offline;
-    _stopLoop();
+    if (_hasActiveAssignment) {
+      _reevaluateState();
+    } else {
+      _state=NurseReadinessState.offline;
+      _stopLoop();
+    }
     notifyListeners();
   }
 
   /// Immediately triggers full re-sync (on resume, login, network return, WebSocket reconnect).
   Future<void> syncNow() async {
-    if (kDemoMode || !_intentAvailable || _hasActiveAssignment) return;
+    if (kDemoMode || (!_intentAvailable && !_hasActiveAssignment)) return;
     await Future.wait([
       _sendLocation(),
       _sendHeartbeat(),
@@ -257,7 +279,7 @@ class AvailabilityManager extends ChangeNotifier {
   }
 
   Future<void> _onCycleTick() async {
-    if (!_intentAvailable || _hasActiveAssignment) return;
+    if (!_intentAvailable && !_hasActiveAssignment) return;
 
     final now = DateTime.now();
 
@@ -285,7 +307,7 @@ class AvailabilityManager extends ChangeNotifier {
   }
 
   Future<void> _sendHeartbeat() async {
-    if (_heartbeatBusy || !_intentAvailable) return;
+    if (_heartbeatBusy || (!_intentAvailable && !_hasActiveAssignment)) return;
     _heartbeatBusy = true;
     try {
       await api.post('/v1/nurse/me/heartbeat');
@@ -303,7 +325,7 @@ class AvailabilityManager extends ChangeNotifier {
   }
 
   Future<void> _sendLocation() async {
-    if (_locationBusy || !_intentAvailable) return;
+    if (_locationBusy || (!_intentAvailable && !_hasActiveAssignment)) return;
     _locationBusy = true;
     try {
       final enabled = await Geolocator.isLocationServiceEnabled();

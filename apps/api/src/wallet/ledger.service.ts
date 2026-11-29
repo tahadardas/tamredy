@@ -123,7 +123,7 @@ export class LedgerService {
     const normalized = fromMinor(toMinor(amount));
     if (toMinor(normalized) <= 0n) throw new BadRequestException({ code: 'INVALID_RESERVATION_AMOUNT' });
     const inserted = await client.query(`INSERT INTO financial_reservations(account_id,amount,reference_id,status,currency_code,credit_amount)
-      VALUES($1,$2,$3,'HELD',$4,$2) ON CONFLICT(account_id,reference_id) DO NOTHING RETURNING *`,
+      VALUES($1,$2,$3,'HELD',$4,$2) ON CONFLICT(account_id,reference_id) WHERE assignment_id IS NULL DO NOTHING RETURNING *`,
     [accountId,normalized,referenceId,currencyCode]);
     if (inserted.rowCount) return inserted.rows[0];
     const existing = (await client.query(

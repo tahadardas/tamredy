@@ -88,6 +88,7 @@ test('open dispatch wakes for new eligible nurses, deduplicates, and enforces th
       FROM nurses n JOIN users u ON u.id=n.user_id;
   `);
   await installRc2PolicyFixture(db);
+  await db.exec(readFileSync(new URL('../../../infra/db/migrations/097_rc6_dispatch_wave_windows.sql',import.meta.url),'utf8'));
   const pool = { connect: async () => ({ query: db.query.bind(db), release() {} }) };
   const count = async (table) => (await db.query(`SELECT count(*)::int AS total FROM ${table}`)).rows[0].total;
   const makeAvailable = async (where) => db.exec(`

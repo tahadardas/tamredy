@@ -109,7 +109,7 @@ def main():
     if arch not in ("source-build", "linux/amd64", "linux/arm64"):
         raise ValueError("Explicit Linux image architecture is required")
     output.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix="tamreedy-rc5-", dir=output) as temp:
+    with TemporaryDirectory(prefix="tamreedy-rc6-", dir=output) as temp:
         workspace = Path(temp)
         stage = workspace / "source"
         stage.mkdir()
@@ -124,7 +124,7 @@ def main():
         info.size = len(marker)
         files[name] = info
         bundles = archives(stage, files, workspace)
-        tags = {service: f"tamreedy-{service}:rc5-{commit[:12]}" for service in ("api", "worker", "admin")}
+        tags = {service: f"tamreedy-{service}:rc6-{commit[:12]}" for service in ("api", "worker", "admin")}
         prebuilt = None
         if arch != "source-build":
             for service, tag in tags.items():

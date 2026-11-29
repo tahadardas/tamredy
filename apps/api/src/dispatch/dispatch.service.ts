@@ -11,8 +11,8 @@ import { transitionRequest } from '../requests/request-lifecycle.js';
 import { AssignmentOrchestrator } from './assignment.orchestrator.js';
 import { BillingService } from '../pricing/billing.service.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
-import { LiveLocationReadService, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
-import { validLocation } from '../../../../packages/backend-policy/live-location.mjs';
+import { LiveLocationReadService, type LiveLocationSnapshot, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
+import { locationRejection, validLocation } from '../../../../packages/backend-policy/live-location.mjs';
 import { snapshotTravelDistance } from './travel-distance.js';
 
 @Injectable()
@@ -29,11 +29,16 @@ export class DispatchService {
     @Optional() private readonly metrics: OperationalMetricsService = new OperationalMetricsService(),
   ) {}
 
-  async offersForUser(userId: string, after: string|null=null, limit=20) {
+  async offersForUser(userId:string,after:string|null=null,limit=20,snapshotAt=new Date(),deviceSessionId?:string) {
+    const nurse=(await this.db.query('SELECT id FROM nurses WHERE user_id=$1',[userId])).rows[0];
+    if (!nurse) return [];
+    const location=await this.liveLocationRead?.getNurseLocation(nurse.id,undefined,deviceSessionId)
+      .catch(error=>{if (error instanceof ServiceUnavailableException) return null; throw error;});
     const results = await this.db.query(`SELECT o.id,o.request_id,o.expires_at,o.wave_no,statement_timestamp() AS server_now,
       n.user_id AS "recipientUserId",
       s.title_ar,s.code AS service_code,coalesce(items.minutes,s.expected_minutes) AS expected_minutes,
-      round(ST_Distance(nl.location,cr.location))::integer AS distance_m,
+      ST_Y(cr.location::geometry) AS patient_lat,ST_X(cr.location::geometry) AS patient_lng,
+      coalesce(cr.search_max_location_seconds,120) AS max_age,coalesce(cr.search_max_accuracy_meters,100) AS max_accuracy,
       cr.price_amount,cr.currency_code,cr.commission_bps,
       (cr.price_amount-policy.reservation_amount)::text AS nurse_share,
       policy.base_bps AS "baseCommissionBps",policy.applied_bps AS "appliedCommissionBps",
@@ -55,22 +60,57 @@ export class DispatchService {
         FROM care_request_items i JOIN services sku ON sku.id=i.service_id WHERE i.request_id=cr.id
         HAVING count(*)>0
       ) items ON true
-      LEFT JOIN nurse_locations nl ON nl.nurse_id=n.id
-      WHERE n.user_id=$1 AND o.status='OPEN' AND o.expires_at>now() AND cr.status='OFFERING'
+      WHERE n.user_id=$1 AND o.status='OPEN' AND o.expires_at>$4 AND cr.status='OFFERING'
         AND ($2::uuid IS NULL OR (o.expires_at,o.id)>(SELECT previous.expires_at,previous.id
           FROM request_offers previous WHERE previous.id=$2 AND previous.nurse_id=n.id))
-      ORDER BY o.expires_at,o.id LIMIT $3`,[userId,after,limit]);
+      ORDER BY o.expires_at,o.id LIMIT $3`,[userId,after,limit,snapshotAt]);
     // Privacy: no exact patient coordinate, full address or phone before assignment.
-    return results.rows;
+    return results.rows.map(({patient_lat,patient_lng,max_age,max_accuracy,...offer})=>{
+      const rejection=locationRejection(location??null,max_age,max_accuracy);
+      const distanceMeters=location && !rejection
+        ? Math.round(haversineDistanceMeters(location.latitude,location.longitude,Number(patient_lat),Number(patient_lng))) : null;
+      return {...offer,distance_m:distanceMeters,distanceMeters,
+        distanceFreshness:distanceMeters!==null?'fresh':rejection==='LOCATION_STALE'?'stale':'unavailable',
+        distanceSource:distanceMeters!==null?location?.source:null};
+    });
   }
 
-  async offerPage(userId:string,after:string|null) {
-    const rows=await this.offersForUser(userId,after,21);
+  private async offerRevision(userId:string):Promise<string> {
+    return String((await this.db.query(`SELECT coalesce(r.revision,0)::text AS revision FROM nurses n
+      LEFT JOIN nurse_offer_revisions r ON r.nurse_id=n.id WHERE n.user_id=$1`,[userId])).rows[0]?.revision??'0');
+  }
+
+  async offerPage(userId:string,after:string|null,providedSnapshot?:string,deviceSessionId?:string) {
+    const revision=await this.offerRevision(userId);
+    const supplied=providedSnapshot?.match(/^(\d{1,20})\.(\d{13})$/);
+    const milliseconds=supplied?Number(supplied[2]):Date.now();
+    if ((after && !providedSnapshot) || (providedSnapshot && (!supplied || supplied[1]!==revision ||
+      milliseconds>Date.now()+1000 || milliseconds<Date.now()-120_000))) conflict('OFFER_SNAPSHOT_CHANGED');
+    const snapshotAt=new Date(milliseconds);
+    const snapshotId=`${revision}.${milliseconds}`;
+    const rows=await this.offersForUser(userId,after,21,snapshotAt,deviceSessionId);
+    if (revision!==await this.offerRevision(userId)) conflict('OFFER_SNAPSHOT_CHANGED');
     const items=rows.slice(0,20);
-    return {items,complete:after===null && rows.length<=20,nextCursor:rows.length>20?items.at(-1)?.id:null};
+    const hasMore=rows.length>20;
+    return {items,complete:!hasMore,hasMore,snapshotId,snapshotAt:snapshotAt.toISOString(),
+      nextCursor:hasMore?items.at(-1)?.id??null:null};
   }
 
-  async accept(userId: string, offerId: string) {
+  async accept(userId:string,offerId:string,deviceSessionId?:string) {
+    let preloaded:LiveLocationSnapshot|null|undefined;
+    let locationUnavailable=false;
+    if (this.liveLocationRead) {
+      const owned=(await this.db.query(`SELECT o.nurse_id FROM request_offers o JOIN nurses n ON n.id=o.nurse_id
+        WHERE o.id=$1 AND n.user_id=$2`,[offerId,userId])).rows[0];
+      if (!owned) missing();
+      try {
+        preloaded=await this.liveLocationRead.readForEligibility(owned.nurse_id);
+        if (deviceSessionId && preloaded?.sessionId!==deviceSessionId) preloaded=null;
+      } catch(error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        locationUnavailable=true;
+      }
+    }
     return this.metrics.time('assignment_transaction_duration',()=>this.db.transaction(async c => {
       // Lock the request reached through an offer owned by this nurse.
       const rr=await this.metrics.time('request_lock_wait',()=>c.query(`SELECT r.*,o.nurse_id AS offer_nurse_id,
@@ -98,6 +138,13 @@ export class DispatchService {
         const existing = await c.query(`SELECT id,commission_policy_snapshot FROM request_assignments
           WHERE request_id=$1 AND nurse_id=$2 ORDER BY accepted_at DESC LIMIT 1`,[requestId,nurseId]);
         if (existing.rowCount) {
+          const replayHold=await c.query(`SELECT 1 FROM financial_reservations f
+            JOIN request_assignments a ON a.id=$1
+            WHERE f.nurse_id=a.nurse_id AND f.reference_id=a.request_id::text
+              AND (f.assignment_id=a.id OR (f.assignment_id IS NULL AND
+                (SELECT count(*) FROM request_assignments h WHERE h.request_id=a.request_id AND h.nurse_id=a.nurse_id)=1))`,
+          [existing.rows[0].id]);
+          if (!replayHold.rowCount) conflict('FINANCIAL_RESERVATION_REQUIRED');
           const snapshot = existing.rows[0].commission_policy_snapshot;
           const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
             currencyCode:snapshot.currencyCode,estimatedCommission:snapshot.reservationAmount,
@@ -109,6 +156,7 @@ export class DispatchService {
       }
       if(request?.status !== 'OFFERING') conflict('REQUEST_ALREADY_ASSIGNED_OR_CLOSED');
       if(!offer || offer.status!=='OPEN' || !offer.unexpired) gone();
+      if (locationUnavailable) throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
       // BUG-018: pass expected instant visit window [now, now + expectedMinutes] so
       // NurseEligibilityEngine + Exclusion Constraints enforce schedule conflicts uniformly.
       const expectedMins = Math.max(15,Number(request.expected_minutes??30));
@@ -117,6 +165,7 @@ export class DispatchService {
       const assigned = await this.assignments.assignLocked(c, {
         request,
         lockedEligibilityRequest:request,
+        locationSnapshot:preloaded,
         nurseId,
         actor: 'NURSE',
         actorUserId: userId,
@@ -274,7 +323,7 @@ export class DispatchService {
         }
       }
       if (action === 'start') {
-        const eligibility = await this.eligibility.evaluate(nurseId, requestId, { context: 'START' }, c);
+        const eligibility = await this.eligibility.evaluate(nurseId, requestId, {context:'START',expectedSessionId:options?.deviceSessionId},c);
         if (!eligibility.eligible) {
           const code=eligibility.reasons[0]?.code??'NURSE_NOT_ELIGIBLE';
           if (code==='LIVE_LOCATION_UNAVAILABLE') throw new ServiceUnavailableException({code});
@@ -290,7 +339,7 @@ export class DispatchService {
           if (!session.rowCount) approvedEstimate=null;
         }
         if (request.booking_mode==='SCHEDULED' && approvedEstimate) {
-          await snapshotTravelDistance(c,requestId,approvedEstimate.location,request.version);
+          await snapshotTravelDistance(c,requestId,approvedEstimate.location,request.version,assignmentId);
         }
         const duration = approvedEstimate?.duration ?? null;
         const provider = approvedEstimate?.provider ?? null;
@@ -375,8 +424,12 @@ export class DispatchService {
             rule.basePrice=Number(delivered.base_price);
             rule.includedMinutes=Math.max(1,Number(delivered.included_minutes));
           }
+          const distance=(await c.query(`SELECT coalesce(
+            (SELECT distance_m FROM assignment_travel_distances WHERE assignment_id=$1),
+            CASE WHEN (SELECT count(*) FROM request_assignments WHERE request_id=$2)=1
+              THEN $3::integer ELSE NULL END) AS meters`,[assignmentId,requestId,request.travel_distance_m])).rows[0]?.meters;
           const bill=computeBill(rule,Number(t.rows[0]?.secs??0),{promo:request.promo_snapshot,fees:pricing.fees??null,
-            arrivedAt:new Date(t.rows[0]?.started_at??Date.now()),travelMeters:request.travel_distance_m==null?null:Number(request.travel_distance_m),commissionBps:bps});
+            arrivedAt:new Date(t.rows[0]?.started_at??Date.now()),travelMeters:distance==null?null:Number(distance),commissionBps:bps});
           await c.query(`UPDATE care_requests SET service_minutes=$2,gross_amount=$3,discount_amount=$4,surcharge_amount=$5,distance_fee=$6,tax_amount=$7,
             amount_due=$8::numeric,commission_bps_applied=$9,commission_amount=$10,nurse_earning=$11,owed_to_company=$12,
             payment_status=CASE WHEN $8::numeric=0 THEN 'PAID' ELSE 'DUE' END,billed_at=now() WHERE id=$1`,

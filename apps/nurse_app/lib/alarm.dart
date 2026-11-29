@@ -283,6 +283,16 @@ class OfferAlarm {
     await showStandardNotification(id: id, title: title, body: body, data: merged);
   }
 
+  static Future<void> muteOffer(String offerId) async {
+    if (disabledForTesting || kIsWeb || !Platform.isAndroid) return;
+    try {
+      await init();
+      if (_ready) await _plugin.cancel(AlarmData.notificationIdFor(offerId));
+    } catch (error) {
+      debugPrint('Offer notification could not be muted');
+    }
+  }
+
   static Future<void> cancelOffer(String offerId) async {
     _closedUntil[offerId] = DateTime.now().add(const Duration(minutes: 5));
     try {

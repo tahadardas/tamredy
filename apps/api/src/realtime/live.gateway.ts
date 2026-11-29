@@ -2,13 +2,13 @@ import { ModuleRef } from '@nestjs/core';
 import { buildNotificationPayload, type RecipientRole } from '../notifications/notification-routing.js';
 import { isPrivateEventEnvelope, validHighFrequencyEvent, type PrivateEventEnvelope } from './private-event.js';
 import { HttpException, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import { RateLimitPolicyService } from '../rate-limit/rate-limit-policy.service.js';
+import { RateLimitException, RateLimitPolicyService } from '../rate-limit/rate-limit-policy.service.js';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
 import { Redis } from 'ioredis';
-import jwt, { type JwtPayload } from 'jsonwebtoken';
-const { verify } = jwt;
-import { requireActiveDeviceSession } from '../auth/auth.guard.js';
+import { RequestIdentityService, type VerifiedIdentity } from '../auth/request-identity.service.js';
+import { SocketSessionAuthorizationService, appForRole } from './socket-session-authorization.service.js';
+import { trustedClientIp } from '../rate-limit/trusted-client-ip.js';
 import { DbService } from '../db/db.service.js';
 import { ReferenceCacheService } from '../cache/reference-cache.service.js';
 import { LiveLocationService } from '../live-location/live-location.service.js';
@@ -28,6 +28,8 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
     private readonly metrics:OperationalMetricsService,
     private readonly moduleRef:ModuleRef,
     @Optional() private readonly rateLimit?: RateLimitPolicyService,
+    @Optional() private readonly identity:RequestIdentityService=new RequestIdentityService(db),
+    @Optional() private readonly sessionAuthorization:SocketSessionAuthorizationService=new SocketSessionAuthorizationService(identity),
   ){}
   onModuleInit() {
     if(!process.env.REDIS_URL || process.env.REALTIME_ENABLED === 'false')return;
@@ -63,31 +65,32 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
   }
   async handleConnection(client:Socket) {
     try {
+      const ip=trustedClientIp(client.request.socket.remoteAddress,client.request.headers['x-forwarded-for']);
+      await this.rateLimit?.enforce('WS_HANDSHAKE',ip,'ip');
       const token=client.handshake.auth?.token;
-      if(typeof token!=='string'||!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32)throw Error('auth');
-      const payload=verify(token,process.env.JWT_SECRET,{algorithms:['HS256'],issuer:process.env.JWT_ISSUER??'tamreedy-api',audience:process.env.JWT_AUDIENCE??'tamreedy-mobile'});
-      if(typeof payload==='string'||typeof payload.sub!=='string')throw Error('auth');
-      const access=await this.assertSocketAccess(payload);
-      client.data.auth = payload;
-      client.data.role = access.role;
-      client.data.appType = client.handshake.auth?.appType;
+      if (typeof token!=='string') throw new Error('INVALID_TOKEN');
+      const payload=this.identity.verifySignedToken(token);
+      await this.rateLimit?.enforce('WS_HANDSHAKE_SUBJECT',payload.sub);
+      const access=await this.identity.authorizeVerifiedIdentity(payload);
+      const appType=appForRole(access.role);
+      if (client.handshake.auth?.appType && client.handshake.auth.appType!==appType) throw new Error('APP_ROLE_MISMATCH');
+      client.data.auth=payload;
+      client.data.role=access.role;
+      client.data.appType=appType;
       await client.join(`user:${payload.sub}`);
       client.emit('connected',{resyncRequired:true});
-    }catch { client.disconnect(true); }
-  }
-  private async assertSocketAccess(payload: JwtPayload): Promise<{role:string}> {
-    if (!payload.sub || !payload.exp || payload.exp <= Date.now() / 1000) throw Error('auth');
-    const result = await this.db.query(
-      `SELECT auth_version,role FROM users WHERE id=$1 AND status='ACTIVE' AND NOT must_change_password`,
-      [payload.sub],
-    );
-    if (!result.rowCount || (payload.av ?? null) !== (result.rows[0].auth_version ?? null)) {
-      throw Error('inactive');
+    } catch (error) {
+      const transient=error instanceof RateLimitException || (!(error instanceof HttpException) &&
+        error instanceof Error && !['INVALID_TOKEN','APP_ROLE_MISMATCH'].includes(error.message));
+      client.emit('connection.rejected',{code:transient?'SOCKET_RETRY_REQUIRED':'SOCKET_AUTH_REJECTED',
+        ...(transient?{retryAfter:error instanceof RateLimitException?error.retryAfter:2}:{})});
+      client.disconnect(true);
     }
-    await requireActiveDeviceSession(this.db, payload.sub, payload.dsi, payload.sgen);
-    return {role:result.rows[0].role};
   }
+
   private async sendToUserLocal(userId: string, type: string, payload: Record<string, unknown>) {
+    if (!this.io?.adapter.rooms.get(`user:${userId}`)?.size) return;
+    if (isPrivateEventEnvelope(payload,userId,type)) return this.deliverPrivateEvent(userId,type,payload);
     const recipient = await this.db.query("SELECT role FROM users WHERE id=$1 AND status='ACTIVE'", [userId]);
     if (!recipient.rowCount) return;
     const envelope = buildNotificationPayload({
@@ -109,11 +112,14 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
 
   async sendToUser(userId: string, type: string, payload: unknown) {
     const obj = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
-    const recipient = await this.db.query("SELECT role FROM users WHERE id=$1 AND status='ACTIVE'", [userId]);
-    if (!recipient.rowCount) return;
-    const enriched = buildNotificationPayload({
+    if (!this.publisher && !this.io?.adapter.rooms.get(`user:${userId}`)?.size) return;
+    const role=typeof obj.recipientRole==='string' && ['PATIENT','NURSE','ADMIN','CLINICAL_REVIEWER'].includes(obj.recipientRole)
+      ? obj.recipientRole as RecipientRole
+      : (await this.db.query("SELECT role FROM users WHERE id=$1 AND status='ACTIVE'",[userId])).rows[0]?.role as RecipientRole|undefined;
+    if (!role) return;
+    const enriched=isPrivateEventEnvelope(obj,userId,type)?obj:buildNotificationPayload({
       eventId: typeof obj.eventId === 'string' ? obj.eventId : undefined,
-      eventType: type, recipientUserId: userId, recipientRole: recipient.rows[0].role as RecipientRole,
+      eventType: type, recipientUserId: userId, recipientRole: role,
       requestId: typeof obj.requestId === 'string' ? obj.requestId : null,
       callId: typeof obj.callId === 'string' ? obj.callId : null,
       assignmentId: typeof obj.assignmentId === 'string' ? obj.assignmentId : null,
@@ -139,8 +145,8 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
   @SubscribeMessage('call.signal')
   async callSignal(@ConnectedSocket() client:Socket, @MessageBody() body: Record<string, unknown>) {
     try {
-      const auth = client.data.auth as JwtPayload;
-      await this.assertSocketAccess(auth);
+      const auth = client.data.auth as VerifiedIdentity;
+      await this.identity.authorizeVerifiedIdentity(auth);
       await this.rateLimit?.enforce('VOICE_SIGNAL',auth.sub!);
       if (!body || typeof body.callId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.callId)) {
         return {code:'INVALID_CALL_SIGNAL'};
@@ -157,21 +163,22 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
 
   @SubscribeMessage('location.update')
   async locationUpdate(@ConnectedSocket() client:Socket,@MessageBody() dto:LiveLocationUpdateDto) {
-    const auth=client.data.auth as JwtPayload|undefined;
+    const auth=client.data.auth as VerifiedIdentity|undefined;
     if(client.data.role!=='NURSE'||typeof auth?.sub!=='string'||typeof auth.dsi!=='string') {
       const rejected={code:'LOCATION_NOT_AUTHORIZED'};client.emit('location.rejected',rejected);return rejected;
     }
     try {
-      await this.assertSocketAccess(auth);
+      await this.identity.authorizeVerifiedIdentity(auth);
       const result=await this.liveLocation.ingest(auth.sub,auth.dsi,dto);
-      const ack={receivedAt:result.receivedAt,sequenceNumber:result.sequenceNumber};
+      const ack={receivedAt:result.receivedAt,sequenceNumber:result.sequenceNumber,
+        checkpointStatus:result.checkpointStatus,replayed:result.replayed};
       client.emit('location.ack',ack);
       if(result.tracking) {
         await this.sendToUser(result.tracking.patientUserId,'tracking.updated',{
           requestId:result.tracking.requestId,assignmentId:result.tracking.assignmentId,
           latitude:dto.latitude,longitude:dto.longitude,accuracyMeters:dto.accuracyMeters,
           capturedAt:dto.capturedAt,receivedAt:result.receivedAt,sessionId:dto.sessionId,sequenceNumber:dto.sequenceNumber,
-          recipientRole:'PATIENT',targetApp:'PATIENT_APP',
+          recipientRole:'PATIENT',targetApp:'PATIENT_APP',senderUserId:auth.sub,
         });
       }
       return ack;
@@ -192,24 +199,21 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
       return;
     }
     if (typeof payload.expiresAt === 'string' && Date.parse(payload.expiresAt) <= Date.now()) return;
-    for (const socketId of [...recipients]) {
-      const socket = users.get(socketId);
-      if (!socket) continue;
-      if (socket.data.role !== payload.recipientRole ||
-          (socket.data.appType && socket.data.appType !== payload.targetApp)) {
-        continue;
-      }
-      try {
-        const access = await this.assertSocketAccess(socket.data.auth);
-        if (access.role !== payload.recipientRole) continue;
-        if (!await this.canAccessEntity(userId, type, payload)) continue;
-        socket.emit(type, payload);
-      } catch {
-        socket.disconnect(true);
-      }
-    }
+    const sockets=[...recipients].flatMap(id=>{const socket=users.get(id);return socket?[socket]:[];});
+    const eligible=await this.sessionAuthorization.eligible(userId,sockets,payload.recipientRole,payload.targetApp);
+    if (!eligible.length || !await this.canAccessEntity(userId,type,payload)) return;
+    for (const socket of eligible) if (socket.connected) socket.emit(type,payload);
   }
   private async canAccessEntity(userId: string, type: string, payload: PrivateEventEnvelope): Promise<boolean> {
+    if (type==='tracking.updated') {
+      const tracking=await this.db.query(`SELECT 1 FROM care_requests r
+        JOIN request_assignments a ON a.request_id=r.id AND a.status='ACTIVE'
+        JOIN nurses n ON n.id=a.nurse_id JOIN device_sessions ds ON ds.user_id=n.user_id AND ds.revoked_at IS NULL
+        WHERE r.id=$1 AND r.requester_user_id=$2 AND r.status='EN_ROUTE'
+          AND a.id=$3 AND n.user_id=$4 AND ds.id=$5`,
+      [payload.requestId,userId,payload.assignmentId,payload.senderUserId,payload.sessionId]);
+      return !!tracking.rowCount;
+    }
     if (typeof payload.callId === 'string') {
       const call = await this.db.query(`SELECT 1 FROM voice_call_sessions
         WHERE id=$1 AND $2 IN (caller_user_id,receiver_user_id)

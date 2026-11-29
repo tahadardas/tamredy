@@ -56,5 +56,13 @@ export async function installRc2PolicyFixture(pg) {
   }
   await pg.exec(readFileSync(new URL('096_rc5_assignment_snapshot_policy.sql',folder),'utf8'));
   await pg.exec(readFileSync(new URL('095_rc5_admin_cancellation.sql',folder),'utf8'));
+  await pg.exec(readFileSync(new URL('098_rc6_visit_execution_eligibility.sql',folder),'utf8'));
+  if (!(await pg.query("SELECT to_regprocedure('lock_and_load_financial_position(uuid,text,uuid)') IS NOT NULL AS installed")).rows[0].installed) {
+    await pg.exec(readFileSync(new URL('099_rc6_assignment_financial_holds.sql',folder),'utf8'));
+  }
+  if (!(await pg.query("SELECT to_regclass('assignment_travel_distances') AS relation")).rows[0].relation) {
+    const travel=readFileSync(new URL('101_rc6_assignment_travel_distance.sql',folder),'utf8');
+    await pg.exec(travel.slice(0,travel.indexOf('-- Preserve')));
+  }
 
 }

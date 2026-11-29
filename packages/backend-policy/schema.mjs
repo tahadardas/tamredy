@@ -88,7 +88,13 @@ export const requiredMigrations = Object.freeze([
   "093_rc5_financial_position_policy.sql",
   "094_rc5_account_closure.sql",
   "095_rc5_admin_cancellation.sql",
-  "096_rc5_assignment_snapshot_policy.sql"
+  "096_rc5_assignment_snapshot_policy.sql",
+  "097_rc6_dispatch_wave_windows.sql",
+  "098_rc6_visit_execution_eligibility.sql",
+  "099_rc6_assignment_financial_holds.sql",
+  "100_rc6_offer_snapshot_revision.sql",
+  "101_rc6_assignment_travel_distance.sql",
+  "102_rc6_location_payload_identity.sql"
 ]);
 export function missingMigrations(applied) {
   const names = new Set(applied);

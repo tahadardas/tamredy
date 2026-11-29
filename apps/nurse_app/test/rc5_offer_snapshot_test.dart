@@ -65,7 +65,7 @@ void main() {
           await finish.future;
         }
         handler.resolve(Response(requestOptions: req, data: {
-          'complete': true, 'items': [offer('request-$reads', const Duration(seconds: 40))],
+          'snapshotId': 'snapshot-$reads', 'hasMore': false, 'complete': true, 'items': [offer('request-$reads', const Duration(seconds: 40))],
         }));
       } else {
         handler.resolve(Response(requestOptions: req, data: <String, dynamic>{}));
@@ -84,4 +84,39 @@ void main() {
     expect(store.activeOffer?.offerId, 'request-2');
     expect(reads, 2);
   });
+
+  test('all three pages share one snapshot and only a complete snapshot prunes',() async {
+    final api=TamreedyApi();
+    api.dio.interceptors.clear();
+    final requests=<Uri>[];
+    var empty=false;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest:(req,handler){
+      final uri=req.uri;
+      if (!uri.path.endsWith('/snapshot')) {
+        handler.resolve(Response(requestOptions:req,data:<String,dynamic>{}));
+        return;
+      }
+      requests.add(uri);
+      final after=int.tryParse(uri.queryParameters['after']??'0')??0;
+      final end=empty?0:(after+20<45?after+20:45);
+      handler.resolve(Response(requestOptions:req,data:{
+        'snapshotId':'stable','items':[
+          for (var i=after;i<end;i++) offer('offer-$i',Duration(seconds:20+i)),
+        ],
+        'complete':end==0||end==45,'hasMore':end!=0&&end<45,
+        'nextCursor':end!=0&&end<45?'$end':null,
+      }));
+    }));
+    final bus=RealtimeEventBus();
+    final store=OfferStore(api:api,eventBus:bus,onOfferAccepted:(_, _){});
+    addTearDown(store.dispose);
+    await store.fetchOpenOffers();
+    expect(store.activeOffer?.offerId,'offer-0');
+    expect(requests.map((uri)=>uri.queryParameters['after']),[null,'20','40']);
+    expect(requests.skip(1).every((uri)=>uri.queryParameters['snapshotId']=='stable'),isTrue);
+    empty=true;
+    await store.fetchOpenOffers();
+    expect(store.activeOffer,isNull);
+  });
+
 }

@@ -182,6 +182,8 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   const visit='/v1/nurse/assignments/'+accepted.assignmentId;
   await request(visit+'/depart','POST',undefined,201,token);
   await request(visit+'/arrive','POST',{},201,token);
+  await request('/v1/nurse/me/availability','PUT',{availability:'OFFLINE'},200,token);
+  assert.equal((await request('/v1/nurse/me/heartbeat','POST',undefined,201,token)).ok,true);
   await request(visit+'/start','POST',undefined,201,token);
   const items=(await q('SELECT id,quantity FROM care_request_items WHERE request_id=$1',[order])).rows;
   for (const item of items) await request('/v1/nurse/requests/'+order+'/items/'+item.id+'/outcome','POST',
@@ -189,6 +191,8 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   await request('/v1/visits/'+order+'/clinical-notes','POST',{clinicalNotes:'ملاحظات زيارة اصطناعية موثقة'},201,token);
   const completed=await request(visit+'/complete','POST',undefined,201,token);
   assert.equal(completed.status,'COMPLETED');
+  const nurseState=(await q('SELECT availability_intent,work_status FROM nurses WHERE id=$1',[nurse])).rows[0];
+  assert.deepEqual(nurseState,{availability_intent:'OFFLINE',work_status:'OFFLINE'});
   const invoice=(await q('SELECT total_amount,tip_amount FROM invoices WHERE request_id=$1',[order])).rows[0];
   const payable=Number(invoice.total_amount)+Number(invoice.tip_amount);
   assert.ok(payable>2);

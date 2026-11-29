@@ -12,7 +12,7 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
   t.after(() => db.close());
   await db.exec('CREATE EXTENSION IF NOT EXISTS pgcrypto;');
   // Exercise the production SQL with distances represented as meters on one axis.
-  for (const migration of ['001_core', '004_auth_otp_refresh', '005_password_accounts_push', '006_pricing_promos_rewards', '007_fees_tiers_dues_referrals', '016_expand_dispatch_waves_limit', '018_dispatch_diagnostics_and_deliveries', '019_device_sessions_and_persistent_auth', '021_open_dispatch_and_cancellation_foundation', '042_competitive_expansion_catalog_and_items', '045_health_records_and_clinical_observations', '047_financial_ledger_and_multi_model', '055_financial_source_of_truth', '056_clinical_approval_gate', '063_notifications_routing_and_device_tokens', '067_device_session_generation']) {
+  for (const migration of ['001_core', '004_auth_otp_refresh', '005_password_accounts_push', '006_pricing_promos_rewards', '007_fees_tiers_dues_referrals', '016_expand_dispatch_waves_limit', '018_dispatch_diagnostics_and_deliveries', '019_device_sessions_and_persistent_auth', '021_open_dispatch_and_cancellation_foundation', '042_competitive_expansion_catalog_and_items', '045_health_records_and_clinical_observations', '047_financial_ledger_and_multi_model', '055_financial_source_of_truth', '056_clinical_approval_gate', '063_notifications_routing_and_device_tokens', '067_device_session_generation', '097_rc6_dispatch_wave_windows']) {
     const sql = readFileSync(new URL(`../../../infra/db/migrations/${migration}.sql`, import.meta.url), 'utf8')
       .replace(/CREATE EXTENSION[^;]*;/g, '')
       .replace(/geography\(Point,4326\)/g, 'double precision')
@@ -99,7 +99,8 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
   `)).rows;
   const nextWave = async () => db.exec(`
     UPDATE request_offers SET expires_at=now()-interval '1 second' WHERE status='OPEN';
-    UPDATE dispatch_jobs SET next_run_at=now()-interval '1 second';
+    UPDATE dispatch_jobs SET next_run_at=now()-interval '1 second',
+      wave_started_at=now()-interval '1 minute',wave_deadline_at=now()-interval '1 second';
   `);
 
   assert.equal(await doDispatch(pool), true);
@@ -143,7 +144,20 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
     )
     INSERT INTO dispatch_jobs(request_id) SELECT id FROM created;
   `);
-  for (let step = 0; step < 4; step++) assert.equal(await doDispatch(pool), true);
+  assert.equal(await doDispatch(pool),true);
+  assert.equal(await doDispatch(pool),false);
+  assert.equal((await db.query("SELECT id FROM care_requests WHERE status='UNFULFILLED'")).rowCount,0);
+  await db.exec(`UPDATE nurses SET availability_intent='AVAILABLE'
+    WHERE user_id=(SELECT id FROM users WHERE phone_e164='near-a');
+    UPDATE dispatch_jobs SET next_run_at=now()-interval '1 second'`);
+  assert.equal(await doDispatch(pool),true);
+  const discovered=(await db.query(`SELECT o.wave_no,o.expires_at=j.wave_deadline_at AS original_deadline
+    FROM request_offers o JOIN dispatch_jobs j ON j.request_id=o.request_id`)).rows;
+  assert.deepEqual(discovered,[{wave_no:1,original_deadline:true}]);
+  for (let step=0;step<3;step++) {
+    await nextWave();
+    assert.equal(await doDispatch(pool),true);
+  }
   assert.equal(await doDispatch(pool), false);
   assert.equal((await db.query("SELECT id FROM care_requests WHERE status='UNFULFILLED'")).rowCount, 1);
   assert.equal((await db.query("SELECT id FROM outbox_events WHERE event_type='request.unfulfilled'")).rowCount, 1);

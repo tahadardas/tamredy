@@ -30,13 +30,15 @@ test('connected sockets stop receiving private events after device revocation', 
   let revoked = false;
   const gateway = new LiveGateway({
     async query(sql) {
-      if (sql.includes('FROM users')) return { rowCount: 1, rows: [{ auth_version: null,role:'PATIENT' }] };
-      return { rows: revoked ? [] : [{}] };
+      assert.match(sql,/ds.id=ANY/);
+      return {rowCount:1,rows:[{id:owner,auth_version:null,role:'PATIENT',status:'ACTIVE',
+        must_change_password:false,active_session:revoked?null:session,session_generation:1}]};
     },
   }, {}, {}, {increment(){}}, {});
   let delivered = 0;
   let disconnected = false;
   const socket = {
+    connected:true,
     data: { role:'PATIENT',appType:'PATIENT_APP',auth: { sub: owner, dsi: session, exp: Math.floor(Date.now() / 1000) + 60 } },
     emit() { delivered++; },
     disconnect() { disconnected = true; },

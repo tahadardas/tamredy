@@ -109,7 +109,8 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
   }};
   const session=(await query('SELECT id FROM device_sessions LIMIT 1')).rows[0].id;
   const liveLocation={async getNurseLocation(){return {latitude:33.5,longitude:36.25,
-    accuracyMeters:20,recordedAt:new Date(),capturedAt:new Date(),source:'postgres',sessionId:session};}};
+    accuracyMeters:20,recordedAt:new Date(),capturedAt:new Date(),source:'postgres',sessionId:session};},
+    async readForEligibility(){return this.getNurseLocation();}};
   const engine=new NurseEligibilityEngine(db);
   const {billing,fees}=configureBilling(db);
   const dispatch = new DispatchService(db,engine,new AssignmentOrchestrator(engine),billing,fees,routes,liveLocation);

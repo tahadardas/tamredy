@@ -1,3 +1,4 @@
+import { flushLocationCheckpoints } from './location-checkpoints.js';
 import { closeLocationReader } from './live-location.js';
 import { randomUUID } from 'node:crypto';
 import { missingMigrations } from '../../../packages/backend-policy/schema.mjs';
@@ -14,7 +15,7 @@ import { runSafetyRetention } from './safety-retention.js';
 import { routeSafetyCase } from './safety-routing.js';
 import { runSafetyCheckin } from './safety-checkins.js';
 import { releaseScheduledVisit } from './scheduling.js';
-import { doDispatch } from './dispatch.js';
+import { dispatchInteger, doDispatch } from './dispatch.js';
 import { processBroadcast, runWinback } from './marketing.js';
 import { runSmartRecoveryJob } from './smart-recovery.js';
 import { expireVoiceCalls } from './voice-lifecycle.js';
@@ -22,15 +23,21 @@ import { expireVoiceCalls } from './voice-lifecycle.js';
 const dbUrl = process.env.DATABASE_URL;
 if (!dbUrl) throw new Error('DATABASE_URL required');
 
+const workerPoolMax=dispatchInteger('DATABASE_POOL_MAX',10,2,100);
+const dispatchConcurrency=dispatchInteger('DISPATCH_CONCURRENCY',2,1,8);
+const dispatchIdlePollMs=dispatchInteger('DISPATCH_IDLE_POLL_MS',250,25,5000);
+const dispatchReconcileSeconds=dispatchInteger('DISPATCH_RECONCILE_SECONDS',3,1,5);
+if (dispatchConcurrency>=workerPoolMax) throw new Error('DISPATCH_EXCEEDS_WORKER_POOL_BUDGET');
+
 const pool = new pg.Pool({
   connectionString: dbUrl,
-  max: Number(process.env.DATABASE_POOL_MAX ?? 10),
+  max: workerPoolMax,
   statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS ?? 10_000),
   connectionTimeoutMillis: Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS ?? 3_000),
   idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS ?? 30_000),
 });
 const features = featureCapabilities();
-const redis = features.realtimeEnabled && process.env.REDIS_URL ? new Redis(process.env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 1, commandTimeout: 2000, retryStrategy: (times) => Math.min(times * 500, 5000) }) : undefined;
+const redis = (features.realtimeEnabled || features.liveLocationRedisEnabled) && process.env.REDIS_URL ? new Redis(process.env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 1, commandTimeout: 2000, retryStrategy: (times) => Math.min(times * 500, 5000) }) : undefined;
 
 function logFailure(job: string,error: unknown) {
   const candidate = typeof error==='object' && error!==null && 'code' in error ? error.code : null;
@@ -105,6 +112,32 @@ async function runWorker(): Promise<void> {
   if (features.openDispatchEnabled && !features.openMarketplaceEnabled) throw new Error('FEATURE_FLAGS_CONFLICT');
   if (features.liveLocationRedisEnabled && !process.env.REDIS_URL) throw new Error('REDIS_CONFIGURATION_REQUIRED');
   const workerId = randomUUID();
+  const dispatchLanes=Array.from({length:dispatchConcurrency},()=>({success:null as Date|null,error:null as Date|null}));
+  const dispatchMetrics={successful:0,failed:0,active:0,durationMs:0};
+  async function dispatchLane(index:number):Promise<boolean> {
+    if (index>0 && pool.waitingCount>0) return false;
+    const lane=dispatchLanes[index]!;
+    const start=performance.now();
+    dispatchMetrics.active++;
+    try {
+      const worked=await doDispatch(pool,dispatchReconcileSeconds);
+      lane.success=new Date();
+      if (worked) dispatchMetrics.successful++;
+      return worked;
+    } catch(error) {
+      lane.error=new Date();
+      dispatchMetrics.failed++;
+      throw error;
+    } finally {
+      dispatchMetrics.active--;
+      dispatchMetrics.durationMs+=performance.now()-start;
+      const attempts=dispatchMetrics.successful+dispatchMetrics.failed;
+      if (attempts && (lane.error && (!lane.success || lane.error>lane.success))) loopState.dispatch.error=lane.error;
+      if (dispatchLanes.every(state=>state.success && (!state.error || state.success>=state.error))) {
+        loopState.dispatch.success=new Date();
+      }
+    }
+  }
   async function heartbeat(): Promise<void> {
     await pool.query(`INSERT INTO worker_heartbeats(worker_id,worker_version,runtime_config_fingerprint,
       push_configured,push_operational,push_last_success_at,push_last_error_at,
@@ -126,6 +159,16 @@ async function runWorker(): Promise<void> {
     service:'tamreedy-worker',event:'worker.started',realtimeConfigured:!!redis,pushConfigured:!!fcm,
   }));
   let stopping = false;
+  let reportedDispatch=0;
+  async function reportDispatchQueue() {
+    const sample=await pool.query(`SELECT count(*)::int AS depth,
+      coalesce(extract(epoch FROM statement_timestamp()-min(next_run_at)),0) AS oldest_age_seconds
+      FROM dispatch_jobs WHERE next_run_at<=statement_timestamp()`);
+    console.info(JSON.stringify({service:'tamreedy-worker',event:'dispatch.metrics',
+      dispatch_worker_success:dispatchMetrics.successful,dispatch_worker_failure:dispatchMetrics.failed,
+      dispatch_active_transactions:dispatchMetrics.active,dispatch_job_duration_ms_sum:dispatchMetrics.durationMs,
+      dispatch_queue_depth:sample.rows[0]?.depth,oldest_due_dispatch_job_age:sample.rows[0]?.oldest_age_seconds}));
+  }
   let lastWinback = 0;
   let lastPushRetry = 0;
   let lastDepartureCheck = 0;
@@ -185,10 +228,19 @@ async function runWorker(): Promise<void> {
     ...(process.env.GUARDIAN_CHECKINS_ENABLED === 'true' ? [poll('Safety Check-ins', () => runSafetyCheckin(pool))] : []),
     ...(features.guardianRoutingEnabled ? [poll('Safety Case Routing', () => routeSafetyCase(pool))] : []),
     ...(nightPolicyEnabled() ? [poll('Night Safety Offers', () => closeNightIneligibleOffers(pool))] : []),
-    poll('Dispatch', () => doDispatch(pool), 'dispatch'),
+    ...dispatchLanes.map((_,index)=>poll(`Dispatch-${index+1}`,()=>dispatchLane(index),undefined,dispatchIdlePollMs)),
     ...(features.realtimeEnabled ? [poll('Realtime', flushRealtimeOutbox, 'realtime')] : []),
     ...(fcm ? [poll('Push', flushPushOutbox, 'push')] : []),
-    poll('Heartbeat', async () => { await heartbeat(); return false; }, undefined, 2500),
+    ...(features.liveLocationRedisEnabled && redis
+      ? [poll('Location Checkpoints',()=>flushLocationCheckpoints(pool,redis),undefined,1000)] : []),
+    poll('Heartbeat', async () => {
+      await heartbeat();
+      if (Date.now()-reportedDispatch>=15000) {
+        reportedDispatch=Date.now();
+        await reportDispatchQueue();
+      }
+      return false;
+    }, undefined, 2500),
     poll('Background Jobs', runBackgroundJobs),
   ]);
   await pool.query('DELETE FROM worker_heartbeats WHERE worker_id=$1', [workerId]);

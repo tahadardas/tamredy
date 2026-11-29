@@ -23,6 +23,9 @@ export async function migrateBillingFixtures(pg) {
       await pg.exec(readFileSync(new URL(file+'.sql',folder),'utf8').replace(/geography\(Point,\s*4326\)/g,'double precision'));
     }
   }
+  await pg.exec(readFileSync(new URL('099_rc6_assignment_financial_holds.sql',folder),'utf8'));
+  const travel=readFileSync(new URL('101_rc6_assignment_travel_distance.sql',folder),'utf8');
+  await pg.exec(travel.slice(0,travel.indexOf('-- Preserve')));
   await pg.exec(`ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'INSTANT',
     ADD COLUMN IF NOT EXISTS search_max_location_seconds integer,
     ADD COLUMN IF NOT EXISTS search_max_accuracy_meters integer;

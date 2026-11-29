@@ -38,6 +38,8 @@ interface EligibilityOptions {
   lockedRequest?: LockedEligibilityRequest;
   lockedFinancialPosition?: Record<string,unknown>;
   estimatedCommission?: string;
+  locationSnapshot?: LiveLocationSnapshot|null;
+  expectedSessionId?:string;
 }
 
 const reason = (code: string, details?: Record<string, unknown>): EligibilityReason => ({
@@ -63,12 +65,13 @@ export class NurseEligibilityEngine {
       (request.booking_mode==='INSTANT' && ['ACCEPT','ASSIGN'].includes(options.context)));
     let snapshot:LiveLocationSnapshot|null=null;
     if (useLocation) {
-      try { snapshot=await this.locations!.readForEligibility(nurseId,client); }
+      try { snapshot=options.locationSnapshot===undefined ? await this.locations!.readForEligibility(nurseId,client) : options.locationSnapshot; }
       catch (error) {
         if (error instanceof ServiceUnavailableException) return {eligible:false,reasons:[reason('LIVE_LOCATION_UNAVAILABLE')]};
         throw error;
       }
     }
+    if (options.expectedSessionId && snapshot?.sessionId!==options.expectedSessionId) snapshot=null;
     const live=useLocation ? locationPolicyPayload(snapshot) : null;
     // An authoritative Redis-first reader returning no usable location is not
     // permission to silently fall back to PostgreSQL inside the SQL policy.

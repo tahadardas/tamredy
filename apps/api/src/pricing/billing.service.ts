@@ -140,6 +140,7 @@ export class BillingService {
       input.requestId,
       'NO_SERVICE_DELIVERED',
       input.actorUserId,
+      (await client.query('SELECT assignment_id FROM visits WHERE id=$1',[input.visitId])).rows[0]?.assignment_id,
     );
     await client.query(
       `UPDATE care_requests

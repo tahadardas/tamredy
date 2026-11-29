@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { RequestIdentityService, type AuthRequest } from '../auth/request-identity.service.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { RateLimitException, RateLimitPolicyService, type RateOperation } from './rate-limit-policy.service.js';
@@ -47,6 +47,13 @@ export class AuthenticatedRateLimitGuard implements CanActivate {
     const operation=operationFor(req);
     const ip=req.ip ?? req.socket.remoteAddress ?? 'unknown';
     try {
+      const authorization=req.headers.authorization;
+      if (authorization!==undefined && (typeof authorization!=='string' || authorization.length>4096 ||
+        !/^Bearer [^\s]+$/i.test(authorization))) {
+        await this.policy.enforce('UNVERIFIED',ip,'ip');
+        throw new UnauthorizedException('INVALID_TOKEN');
+      }
+      await this.policy.enforce('PREAUTH_HTTP',ip,'ip');
       if (operation.startsWith('AUTH_')) {
         await this.policy.enforce(operation,ip,'ip',4);
         const raw=operation==='AUTH_REFRESH'?req.body?.refreshToken:req.body?.phone;
@@ -63,9 +70,9 @@ export class AuthenticatedRateLimitGuard implements CanActivate {
       const authStart=performance.now();
       let id: string;
       try {
-        id=(await this.identity.resolve(req)).id;
+        id=(await this.identity.resolve(req, identity=>this.policy.enforce('PREAUTH_SUBJECT',identity.sub))).id;
       } catch(error) {
-        if (!(error instanceof HttpException)) throw error;
+        if (error instanceof RateLimitException || !(error instanceof HttpException)) throw error;
         await this.policy.enforce('UNVERIFIED',ip,'ip');
         // Public routes can still handle an expired token as anonymous.
         await this.policy.enforce(operation,ip,'ip');

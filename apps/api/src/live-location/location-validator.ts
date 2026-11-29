@@ -7,6 +7,8 @@ export interface PreviousLocation {
   capturedAt: Date;
   sequenceNumber: number;
   sessionId: string;
+  payloadDigest?: string;
+  receivedAt?: Date;
 }
 
 @Injectable()

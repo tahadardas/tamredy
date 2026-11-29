@@ -80,8 +80,10 @@ class NurseSessionCoordinator extends ChangeNotifier {
     offers = OfferStore(
       api: api,
       eventBus: eventBus,
+      canPresentOffers: () => !availability.manager.hasActiveAssignment,
       onOfferAccepted: (reqId, assignId) {
         visit.activateFromAcceptedOffer(reqId, assignId);
+        unawaited(availability.syncNow());
         finance.refresh();
       },
     );

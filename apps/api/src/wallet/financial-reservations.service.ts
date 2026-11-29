@@ -1,3 +1,4 @@
+import { conflict } from '../common/errors.js';
 import { Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { fromMinor, toMinor, type LedgerService } from './ledger.service.js';
@@ -9,6 +10,24 @@ export type ReservationResolutionReason =
   | 'SAFE_ABORT'
   | 'ADMIN_RESOLUTION';
 
+interface FinancialHoldInput {
+  requestId:string;
+  assignmentId:string;
+  nurseId:string;
+  currencyAccountId:string;
+  currencyCode:string;
+  amount:bigint;
+  prepaidAmount:bigint;
+  creditAmount:bigint;
+}
+
+export async function lockAndLoadFinancialPosition(
+  client:PoolClient,nurseId:string,currencyCode:string,excludedReservation?:string,
+) {
+  return (await client.query('SELECT * FROM lock_and_load_financial_position($1,$2,$3)',
+    [nurseId,currencyCode,excludedReservation??null])).rows[0];
+}
+
 /**
  * BUG-014: Centralized financial reservation lifecycle handler ensuring HELD
  * reservations are deterministically settled across completion, cancellation,
@@ -16,11 +35,42 @@ export type ReservationResolutionReason =
  */
 @Injectable()
 export class FinancialReservationsService {
+  async holdForAssignment(client:PoolClient,input:FinancialHoldInput) {
+    const {amount,prepaidAmount,creditAmount}=input;
+    if (amount<0n || prepaidAmount<0n || creditAmount<0n || prepaidAmount+creditAmount!==amount) {
+      conflict('INVALID_FINANCIAL_RESERVATION');
+    }
+    try {
+      const held=await client.query(`WITH inserted AS (
+        INSERT INTO financial_reservations(account_id,reference_id,status,nurse_id,currency_code,currency_account_id,
+          assignment_id,amount,prepaid_amount,credit_amount)
+        SELECT $1,$2,'HELD',$3,$4,a.id,$5,$6,$7,$8 FROM nurse_financial_currency_accounts a
+        JOIN request_assignments ra ON ra.id=$5 AND ra.request_id::text=$2 AND ra.nurse_id=a.nurse_id
+          AND ra.status IN ('ACTIVE','RESERVED')
+        WHERE a.id=$9 AND a.nurse_id=$3 AND a.currency_code=$4 AND NOT a.administratively_restricted
+        RETURNING id,currency_account_id,amount
+      ), updated AS (
+        UPDATE nurse_financial_currency_accounts a SET reserved_balance=a.reserved_balance+inserted.amount,
+          version=a.version+1,updated_at=statement_timestamp()
+        FROM inserted WHERE a.id=inserted.currency_account_id RETURNING a.id
+      ) SELECT inserted.id FROM inserted JOIN updated ON updated.id=inserted.currency_account_id`,[
+        `NURSE_FINANCIAL:${input.nurseId}:${input.currencyCode}`,input.requestId,input.nurseId,input.currencyCode,
+        input.assignmentId,fromMinor(amount),fromMinor(prepaidAmount),fromMinor(creditAmount),input.currencyAccountId,
+      ]);
+      if (held.rowCount!==1) conflict('FINANCIAL_RESERVATION_REQUIRED');
+      return held.rows[0].id as string;
+    } catch(error) {
+      if ((error as {code?:string}).code==='23505') conflict('FINANCIAL_RESERVATION_CONFLICT');
+      throw error;
+    }
+  }
+
   async releaseForRequest(
     client: PoolClient,
     requestId: string,
     reason: ReservationResolutionReason,
     actorUserId?: string,
+    assignmentId?: string,
   ) {
     const released = await client.query<{
       id: string;
@@ -33,9 +83,12 @@ export class FinancialReservationsService {
        SET status = 'RELEASED',
            resolved_at = statement_timestamp(),
            resolution_reason = $2
-       WHERE reference_id = $1 AND status = 'HELD'
+       WHERE reference_id = $1 AND status = 'HELD' AND (
+         assignment_id=$3 OR (assignment_id IS NULL AND ($3::uuid IS NULL OR nurse_id IS NULL OR
+           nurse_id=(SELECT nurse_id FROM request_assignments WHERE id=$3)))
+       )
        RETURNING id, nurse_id, amount, currency_code, currency_account_id`,
-      [requestId, reason],
+      [requestId,reason,assignmentId??null],
     );
 
     if (!released.rowCount) {
@@ -96,30 +149,25 @@ export class FinancialReservationsService {
     finalCommission: number,
     currencyCode: string,
   ) {
-    const reservations = await client.query(`SELECT * FROM financial_reservations
-      WHERE reference_id=$1 AND status='HELD' AND currency_code=$2 FOR UPDATE`,
-    [requestId,currencyCode]);
+    const reservations=await client.query(`SELECT f.* FROM financial_reservations f
+      JOIN invoices i ON i.id=$3 JOIN visits v ON v.id=i.visit_id
+      JOIN request_assignments a ON a.id=v.assignment_id AND a.request_id=i.request_id
+      WHERE f.reference_id=$1 AND f.status='HELD' AND f.currency_code=$2 AND
+        (f.assignment_id=a.id OR (f.assignment_id IS NULL AND (f.nurse_id IS NULL OR f.nurse_id=a.nurse_id)))`,
+      [requestId,currencyCode,invoiceId]);
     for (const reservation of reservations.rows) {
-      const account = reservation.currency_account_id
-        ? (await client.query(`SELECT a.*,
-            coalesce((SELECT sum(r.prepaid_amount) FROM financial_reservations r
-              WHERE r.currency_account_id=a.id AND r.status='HELD' AND r.id<>$3),0) AS other_prepaid,
-            coalesce((SELECT sum(r.credit_amount) FROM financial_reservations r
-              WHERE r.currency_account_id=a.id AND r.status='HELD' AND r.id<>$3),0) AS other_credit,
-            greatest(coalesce((SELECT sum(e.debit_amount-e.credit_amount)
-              FROM financial_ledger_entries e WHERE e.currency=a.currency_code
-              AND e.account_id IN ('CASH_HELD_BY_NURSE:'||a.nurse_id::text,'NURSE_PAYABLE:'||a.nurse_id::text)),0),0) AS dues
-            FROM nurse_financial_currency_accounts a
-            WHERE a.id=$1 AND a.currency_code=$2 FOR UPDATE OF a`,
-          [reservation.currency_account_id,currencyCode,reservation.id])).rows[0] : null;
+      const account=reservation.currency_account_id && reservation.nurse_id
+        ? await lockAndLoadFinancialPosition(client,reservation.nurse_id,currencyCode,reservation.id) : null;
+      const current=await client.query("SELECT id FROM financial_reservations WHERE id=$1 AND status='HELD' FOR UPDATE",[reservation.id]);
+      if (!current.rowCount) continue;
       const allocation = reconcileCommission({
         finalCommission: toMinor(finalCommission),
         reservedPrepaid: toMinor(reservation.prepaid_amount),
         reservedCredit: toMinor(reservation.credit_amount),
-        prepaidBalance: account ? maxMinor(0n,toMinor(account.prepaid_balance)-toMinor(account.other_prepaid)) : 0n,
+        prepaidBalance: account ? toMinor(account.available_prepaid) : 0n,
         financialModel: account?.financial_model ?? 'PREPAID',
         // A legacy balance with no proven currency cannot fund this invoice.
-        creditAvailable: account ? maxMinor(0n,toMinor(account.credit_limit)-toMinor(account.dues)-toMinor(account.other_credit)) : 0n,
+        creditAvailable: account ? toMinor(account.available_credit) : 0n,
       });
       if (allocation.prepaidApplied > 0n && reservation.nurse_id) {
         await ledger.postTransaction(client, {
@@ -146,7 +194,7 @@ export class FinancialReservationsService {
           SET reserved_balance=greatest(0,reserved_balance-$2::numeric),
             prepaid_balance=prepaid_balance-$3::numeric,
             version=version+1,updated_at=statement_timestamp() WHERE id=$1 AND currency_code=$4`,
-        [account.id,reservation.amount,fromMinor(allocation.prepaidApplied),currencyCode]);
+        [account.account_id,reservation.amount,fromMinor(allocation.prepaidApplied),currencyCode]);
       }
       // The invoice journal already recognizes the full commission. An uncovered
       // portion is a collectible position, never a second revenue posting.
@@ -159,8 +207,6 @@ export class FinancialReservationsService {
     }
   }
 }
-
-const maxMinor = (a: bigint,b: bigint): bigint => a>b ? a : b;
 
 export interface CommissionReconciliationInput {
   finalCommission: bigint;

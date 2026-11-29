@@ -29,7 +29,7 @@ load_images() {
   TAMREEDY_API_IMAGE=$(manifest_value apiImageTag)
   TAMREEDY_WORKER_IMAGE=$(manifest_value workerImageTag)
   TAMREEDY_ADMIN_IMAGE=$(manifest_value adminImageTag)
-  [[ $TAMREEDY_API_IMAGE =~ ^tamreedy-api:rc5-[a-f0-9]{7,40}$ && $TAMREEDY_WORKER_IMAGE =~ ^tamreedy-worker:rc5-[a-f0-9]{7,40}$ && $TAMREEDY_ADMIN_IMAGE =~ ^tamreedy-admin:rc5-[a-f0-9]{7,40}$ ]] || fail 'Invalid release image tags.'
+  [[ $TAMREEDY_API_IMAGE =~ ^tamreedy-api:rc6-[a-f0-9]{7,40}$ && $TAMREEDY_WORKER_IMAGE =~ ^tamreedy-worker:rc6-[a-f0-9]{7,40}$ && $TAMREEDY_ADMIN_IMAGE =~ ^tamreedy-admin:rc6-[a-f0-9]{7,40}$ ]] || fail 'Invalid release image tags.'
 }
 old_compose() {
   local args=(-p tamreedy --env-file "$current_env" -f "$current_root/infra/docker/docker-compose.prod.yml")
@@ -37,7 +37,7 @@ old_compose() {
   docker compose "${args[@]}" "$@"
 }
 release_compose() {
-  TAMREEDY_RELEASE=3.1.0-rc.5 docker compose -p tamreedy --env-file "$current_env" -f "$release_root/infra/docker/docker-compose.prod.yml" -f "$script_dir/images.override.yml" "$@"
+  TAMREEDY_RELEASE=3.1.0-rc.6 docker compose -p tamreedy --env-file "$current_env" -f "$release_root/infra/docker/docker-compose.prod.yml" -f "$script_dir/images.override.yml" "$@"
 }
 use_current_mounts() {
   # Existing external credentials and certificates are reused in place.

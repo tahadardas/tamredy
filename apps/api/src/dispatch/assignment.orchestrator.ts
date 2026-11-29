@@ -1,3 +1,5 @@
+import { FinancialReservationsService, lockAndLoadFinancialPosition } from '../wallet/financial-reservations.service.js';
+import type { LiveLocationSnapshot } from '../live-location/live-location-read.service.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { assertCashCurrency } from '../pricing/cash-currency.js';
 import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
@@ -22,6 +24,7 @@ interface AssignInput {
   request: AssignmentRequestSnapshot;
   nurseId: string;
   lockedEligibilityRequest?: LockedEligibilityRequest;
+  locationSnapshot?: LiveLocationSnapshot|null;
   actor: RequestTransitionActor;
   actorUserId: string;
   source: 'INSTANT_OFFER' | 'MARKETPLACE_PROPOSAL' | 'SCHEDULED' | 'ADMIN';
@@ -45,6 +48,7 @@ export class AssignmentOrchestrator {
   constructor(
     private readonly eligibility: NurseEligibilityEngine,
     @Optional() private readonly metrics: OperationalMetricsService = new OperationalMetricsService(),
+    private readonly reservations:FinancialReservationsService=new FinancialReservationsService(),
   ) {}
 
   async assignLocked(client: PoolClient, input: AssignInput): Promise<AssignmentOutcome> {
@@ -60,42 +64,23 @@ export class AssignmentOrchestrator {
       [input.nurseId,input.request.commission_bps,input.request.price_amount]))).rows[0];
     if (!policy) conflict('COMMISSION_POLICY_UNAVAILABLE');
     const estimated = toMinor(policy.reservation_amount);
-    const account = (await client.query(`SELECT * FROM nurse_financial_currency_accounts
-      WHERE nurse_id=$1 AND currency_code=$2 FOR UPDATE`,[input.nurseId,currencyCode])).rows[0];
-    if (!account) conflict('FINANCIAL_SETUP_REQUIRED');
-    const position=(await client.query(`SELECT * FROM nurse_currency_financial_position($1,$2)`,
-      [input.nurseId,currencyCode])).rows[0];
+    const position=await lockAndLoadFinancialPosition(client,input.nurseId,currencyCode);
+    if (!position?.account_id) conflict('FINANCIAL_SETUP_REQUIRED');
     const eligibility=await this.metrics.time('eligibility_duration',()=>this.eligibility.evaluate(input.nurseId,input.request.id,{
       context:'ASSIGN',proposedStart:input.plannedStart,proposedEnd:input.plannedEnd,excludeRequestId:input.request.id,
       lockedRequest:input.lockedEligibilityRequest,lockedFinancialPosition:position,estimatedCommission:policy.reservation_amount,
+      locationSnapshot:input.locationSnapshot,
     },client));
     if (!eligibility.eligible) {
       const code=eligibility.reasons[0]?.code??'NURSE_NOT_ELIGIBLE';
       if (code==='LIVE_LOCATION_UNAVAILABLE') throw new ServiceUnavailableException({code});
       conflict(code);
     }
-    if (eligibility.acceptedLocationSnapshot) {
-      await snapshotTravelDistance(client,input.request.id,eligibility.acceptedLocationSnapshot,input.request.version);
-    }
     const prepaidAvailable=toMinor(position.available_prepaid);
     const prepaidAmount=estimated<prepaidAvailable?estimated:prepaidAvailable;
     const creditAmount=estimated-prepaidAmount;
-    if (account.financial_model==='PREPAID' && creditAmount>0n) conflict('INSUFFICIENT_PREPAID_BALANCE');
+    if (position.financial_model==='PREPAID' && creditAmount>0n) conflict('INSUFFICIENT_PREPAID_BALANCE');
     if (creditAmount>toMinor(position.available_credit)) conflict('FINANCIAL_LIMIT_REACHED');
-    const reserveStarted=performance.now();
-    await client.query(`WITH held AS (
-      INSERT INTO financial_reservations(
-        account_id,amount,reference_id,status,nurse_id,prepaid_amount,credit_amount,currency_code,currency_account_id
-      ) VALUES($1,$2,$3,'HELD',$4,$5,$6,$7,$8)
-      ON CONFLICT(account_id,reference_id) DO NOTHING RETURNING currency_account_id,amount
-    )
-    UPDATE nurse_financial_currency_accounts a SET reserved_balance=a.reserved_balance+held.amount,
-      version=a.version+1,updated_at=statement_timestamp()
-    FROM held WHERE a.id=held.currency_account_id AND held.amount>0`,[
-      `NURSE_FINANCIAL:${input.nurseId}:${currencyCode}`,fromMinor(estimated),input.request.id,input.nurseId,
-      fromMinor(prepaidAmount),fromMinor(creditAmount),currencyCode,account.id,
-    ]);
-    this.metrics.observe('reservation_duration',performance.now()-reserveStarted);
     const commissionSnapshot = {
       baseCommissionBps:policy.base_bps,
       appliedCommissionBps:policy.applied_bps,
@@ -112,7 +97,7 @@ export class AssignmentOrchestrator {
       const durationMinutes = input.plannedStart && input.plannedEnd
         ? Math.max(1, Math.ceil((input.plannedEnd.getTime() - input.plannedStart.getTime()) / 60_000))
         : null;
-      const inserted = (await client.query<{ id: string }>(`
+      const inserted = (await this.metrics.time('assignment_insert_duration',()=>client.query<{ id: string }>(`
         INSERT INTO request_assignments(
           request_id,nurse_id,status,accepted_at,departure_due_at,
           planned_start_at,planned_end_at,service_duration_minutes,commission_policy_snapshot
@@ -125,13 +110,21 @@ export class AssignmentOrchestrator {
         RETURNING id
       `, [input.request.id,input.nurseId,input.reserveImmediately,
         input.plannedStart?.toISOString() ?? null,input.plannedEnd?.toISOString() ?? null,durationMinutes,
-        JSON.stringify(commissionSnapshot)])).rows[0];
+        JSON.stringify(commissionSnapshot)]))).rows[0];
       if (!inserted) conflict('ASSIGNMENT_CONFLICT');
       assignmentId=inserted.id;
     } catch (error) {
       if ((error as { code?: string }).code === '23505') conflict('ASSIGNMENT_CONFLICT');
       if ((error as { code?: string }).code === '23P01') conflict('NURSE_SCHEDULE_CONFLICT');
       throw error;
+    }
+
+    await this.metrics.time('reservation_duration',()=>this.reservations.holdForAssignment(client,{
+      requestId:input.request.id,assignmentId,nurseId:input.nurseId,currencyCode,currencyAccountId:position.account_id,
+      amount:estimated,prepaidAmount,creditAmount,
+    }));
+    if (eligibility.acceptedLocationSnapshot) {
+      await snapshotTravelDistance(client,input.request.id,eligibility.acceptedLocationSnapshot,input.request.version,assignmentId);
     }
 
     if (input.source === 'MARKETPLACE_PROPOSAL') {

@@ -1,3 +1,4 @@
+import { gpsDigest } from '../../../../packages/backend-policy/location-checkpoint.mjs';
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { RateLimitPolicyService } from '../rate-limit/rate-limit-policy.service.js';
 import type { LiveLocationUpdateDto } from './location-update.dto.js';
@@ -9,6 +10,8 @@ import { OperationalMetricsService } from '../observability/operational-metrics.
 
 export interface LocationIngestionResult {
   accepted: true;
+  checkpointStatus:'NOT_REQUIRED'|'PERSISTED'|'DEFERRED';
+  replayed:boolean;
   receivedAt: string;
   sequenceNumber: number;
   tracking: {
@@ -40,41 +43,66 @@ export class LiveLocationService {
       previous = null;
     }
     previous ??= await this.persistence.current(context.nurseId);
-    const capturedAt = this.validator.validate(dto, deviceSessionId, previous);
-    const receivedAt = new Date();
+    const sameSequence=previous?.sessionId===dto.sessionId && previous.sequenceNumber===dto.sequenceNumber;
+    const capturedAt=this.validator.validate(dto,deviceSessionId,sameSequence?null:previous);
+    const replay=(at:Date,checkpointStatus:LocationIngestionResult['checkpointStatus']):LocationIngestionResult=>({
+      accepted:true,receivedAt:at.toISOString(),sequenceNumber:dto.sequenceNumber,checkpointStatus,replayed:true,tracking:null,
+    });
+    if (sameSequence && !this.geo.active) {
+      if (previous?.payloadDigest===gpsDigest(dto,capturedAt) && previous.receivedAt) return replay(previous.receivedAt,'PERSISTED');
+      throw new ConflictException({code:'LOCATION_OUT_OF_ORDER'});
+    }
 
-    let redisAccepted = false;
-    let redisFailed = false;
+    const receivedAt=new Date();
+    let result:Awaited<ReturnType<GeoIndexService['update']>>|undefined;
     if (this.geo.active) {
+      try { result=await this.geo.update(context.nurseId,dto,capturedAt,receivedAt); }
+      catch (error) {
+        if (process.env.LOCATION_POSTGRES_FALLBACK_ENABLED!=='true') {
+          throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
+        }
+      }
+      if (result?.code===2) return replay(result.receivedAt,'NOT_REQUIRED');
+      if (result?.code===0) throw new ConflictException({code:'LOCATION_OUT_OF_ORDER'});
+    }
+
+    let checkpointStatus:LocationIngestionResult['checkpointStatus']='NOT_REQUIRED';
+    let shouldPersist=!result;
+    if (result) {
       try {
-        redisAccepted = await this.geo.update(context.nurseId, dto, capturedAt, receivedAt);
+        shouldPersist=result.code===3 || await this.geo.claimPersistenceWindow(context.nurseId);
       } catch {
-        redisFailed = true;
+        checkpointStatus='DEFERRED';
+        this.metrics.increment('location_checkpoint_claim_failed_total');
       }
-      if (!redisFailed && !redisAccepted) throw new ConflictException({ code: 'LOCATION_OUT_OF_ORDER' });
     }
-
-    if (redisFailed && process.env.LOCATION_POSTGRES_FALLBACK_ENABLED !== 'true') {
-      throw new ServiceUnavailableException({ code: 'LIVE_LOCATION_UNAVAILABLE' });
-    }
-
-    const shouldPersist = !this.geo.active || redisFailed || await this.geo.claimPersistenceWindow(context.nurseId);
     if (shouldPersist) {
-      const persisted = await this.persistence.persist(context.nurseId, dto, capturedAt, receivedAt);
-      if (!persisted && (!this.geo.active || redisFailed)) {
-        throw new ConflictException({ code: 'LOCATION_OUT_OF_ORDER' });
+      try {
+        const persisted=await this.persistence.persist(context.nurseId,dto,capturedAt,receivedAt);
+        if (persisted) {
+          checkpointStatus='PERSISTED';
+          if (result?.code===1) await this.geo.acknowledgePersistence(context.nurseId,result.pending);
+        } else if (!result) {
+          const latest=await this.persistence.current(context.nurseId);
+          if (latest?.payloadDigest===gpsDigest(dto,capturedAt) && latest.receivedAt) return replay(latest.receivedAt,'PERSISTED');
+          throw new ConflictException({code:'LOCATION_OUT_OF_ORDER'});
+        }
+      } catch (error) {
+        if (!result) throw error;
+        if (checkpointStatus!=='PERSISTED') checkpointStatus='DEFERRED';
+        this.metrics.increment('location_checkpoint_persist_failed_total');
       }
     }
-
     const tracking = context.hasPatientTracking || dto.assignmentId
       ? await this.trackingAuthorization.recipient(context.nurseId,{...dto,capturedAt,recordedAt:receivedAt},dto.assignmentId)
+        .catch(()=>{this.metrics.increment('private_event_delivery_failures_total');return null;})
       : null;
     this.metrics.increment('location_updates_total');
     return {
       accepted: true,
       receivedAt: receivedAt.toISOString(),
       sequenceNumber: dto.sequenceNumber,
-      tracking,
+      checkpointStatus,replayed:false,tracking,
     };
   }
 }

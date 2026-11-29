@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { isIP } from 'node:net';
+import { trustedProxyCidrs } from './rate-limit/trusted-client-ip.js';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
@@ -11,14 +11,7 @@ async function bootstrap() {
   const app=await NestFactory.create(AppModule,{rawBody:true});
   const http=app.getHttpAdapter().getInstance();
   http.disable('x-powered-by');
-  const cidrs=(process.env.TRUSTED_PROXY_CIDRS ?? '').split(',').map(value=>value.trim()).filter(Boolean);
-  for (const cidr of cidrs) {
-    const [address='',bits='',...extra]=cidr.split('/');
-    const version=isIP(address);
-    if (!version || !/^[1-9][0-9]*$/.test(bits) || Number(bits)>(version===4?32:128) || extra.length) {
-      throw new Error('TRUSTED_PROXY_CIDRS must contain explicit, nonzero IPv4 or IPv6 network prefixes');
-    }
-  }
+  const cidrs=trustedProxyCidrs();
   if (cidrs.length) http.set('trust proxy',cidrs);
   const isSslEnforced = process.env.ENFORCE_SSL === 'true';
   app.use(

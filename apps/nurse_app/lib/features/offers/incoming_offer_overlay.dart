@@ -135,7 +135,7 @@ class _IncomingOfferOverlayState extends State<IncomingOfferOverlay> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${offer.area} • يبعد ${offer.distanceKm.toStringAsFixed(1)} كم',
+                      offer.distanceKm==null ? offer.area : '${offer.area} • يبعد ${offer.distanceKm!.toStringAsFixed(1)} كم',
                       textAlign: TextAlign.center,
                       style: aeroText(size: 14.5, color: Colors.white.withValues(alpha: 0.85)),
                     ),

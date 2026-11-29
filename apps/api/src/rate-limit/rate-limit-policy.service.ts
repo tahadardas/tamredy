@@ -9,6 +9,7 @@ const policies = {
   NORMAL_READ:[120,minute],NORMAL_WRITE:[60,minute],LOCATION_UPDATE:[30,10_000],HEARTBEAT:[20,minute],
   OFFER_ACCEPT:[24,minute],PAYMENT_MUTATION:[20,minute],VOICE_SIGNAL:[120,minute],GUARDIAN_SOS:[10,minute],
   DOCUMENT_UPLOAD:[12,minute],UNVERIFIED:[120,minute],
+  PREAUTH_HTTP:[4000,minute],PREAUTH_SUBJECT:[360,minute],WS_HANDSHAKE:[1600,minute],WS_HANDSHAKE_SUBJECT:[48,minute],
 } as const;
 export type RateOperation = keyof typeof policies;
 
@@ -43,7 +44,7 @@ export class RateLimitPolicyService {
       : !auth && process.env.RATE_LIMIT_OPERATIONS_LOCAL_FALLBACK!=='false');
     // Hash every subject, including account identifiers, addresses and refresh token identifiers.
     const key=createHmac('sha256',process.env.JWT_SECRET ?? 'local-rate-limit').update(`${operation}:${scope}:${subject}`).digest('hex');
-    const seconds=await this.metrics.time('rate_limit_duration',()=>this.storage.take(key,limit*multiplier,window,local));
+    const seconds=await this.metrics.time('rate_limit_duration',()=>this.storage.take(key,limit*multiplier,window,local,auth));
     if (seconds===null) throw new RateLimitException(operation,1,true);
     if (seconds>0) throw new RateLimitException(operation,seconds);
   }

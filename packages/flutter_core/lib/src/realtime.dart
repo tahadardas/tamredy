@@ -134,6 +134,11 @@ class LiveChannel {
   final void Function(String type)? onEvent;
   final void Function(String type, Map<String, dynamic> payload)? onEventData;
 
+  static final _sessions=Expando<LiveChannel>();
+  static final _retryJitter=Random();
+  Timer? _retryTimer;
+  bool _rejected=false;
+  bool _starting=false;
   io.Socket? _socket;
   bool _refreshing = false;
   bool _disposed = false;
@@ -153,9 +158,11 @@ class LiveChannel {
   io.Socket? get rawSocket => _socket;
 
   Future<void> start() async {
-    if (_socket != null || _disposed) return;
+    if (_socket != null || _disposed || _starting) return;
+    _starting=true;
     final epoch = api.sessionScopeEpoch.value;
-    final token = await api.accessToken();
+    String? token;
+    try { token=await api.accessToken(); } finally { _starting=false; }
     if (token == null || epoch != api.sessionScopeEpoch.value || api.sessionChanging || _disposed) return;
     final s = io.io(
       TamreedyApi.socketNamespaceUrl,
@@ -170,15 +177,29 @@ class LiveChannel {
           .build(),
     );
     _socket = s;
+    _sessions[api]=this;
     eventBus?.signalSender = sendCallSignal;
-    s.onConnect((_) {
-      if (_disposed || epoch != api.sessionScopeEpoch.value) return;
-      connected = true;
+    s.on('connected', (_) {
+      if (_disposed || epoch!=api.sessionScopeEpoch.value) return;
+      connected=true;
       eventBus?.setConnected(true);
       api.markOnline();
+      onResync();
     });
-    // Reconcile over REST only on socket (re)connection handshake.
-    s.on('connected', (_) { if (!_disposed && epoch == api.sessionScopeEpoch.value) onResync(); });
+    s.on('connection.rejected',(message) {
+      if (_disposed || epoch!=api.sessionScopeEpoch.value || message is! Map) return;
+      _rejected=true;
+      _retryTimer?.cancel();
+      if (message['code']=='SOCKET_RETRY_REQUIRED') {
+        final delay=(int.tryParse('${message['retryAfter']}')??2).clamp(1,300);
+        _retryTimer=Timer(Duration(milliseconds:delay*1000+_retryJitter.nextInt(500)),(){
+          if (!_disposed && epoch==api.sessionScopeEpoch.value) {
+            _rejected=false;
+            unawaited(_reauth());
+          }
+        });
+      }
+    });
 
     for (final e in liveEvents) {
       s.on(e, (data) {
@@ -200,14 +221,13 @@ class LiveChannel {
       connected = false;
       eventBus?.setConnected(false);
       api.markReconnecting();
-      if (reason == 'io server disconnect') await _reauth();
+      if (reason == 'io server disconnect' && !_rejected) await _reauth();
     });
     s.onConnectError((_) {
       if (_disposed || epoch != api.sessionScopeEpoch.value) return;
       connected = false;
       eventBus?.setConnected(false);
       api.markReconnecting();
-      _reauth();
     });
     s.connect();
   }
@@ -249,6 +269,8 @@ class LiveChannel {
 
   void dispose() {
     _disposed = true;
+    _retryTimer?.cancel();
+    if (identical(_sessions[api],this)) _sessions[api]=null;
     eventBus?.signalSender = null;
     _socket?.dispose();
     _socket = null;
@@ -261,40 +283,20 @@ class LiveChannel {
 class LiveLocationChannel {
   final TamreedyApi api;
   final LiveChannel? sharedChannel;
-  io.Socket? _socket;
-  bool get connected => sharedChannel?.connected ?? (_socket?.connected == true);
+  LiveChannel? get _channel => sharedChannel??LiveChannel._sessions[api];
+  bool get connected => _channel?.connected==true;
 
   LiveLocationChannel(this.api, {this.sharedChannel});
 
   Future<void> start() async {
-    if (sharedChannel != null) {
-      await sharedChannel!.start();
-      return;
-    }
-    if (_socket != null) return;
-    final epoch = api.sessionScopeEpoch.value;
-    final token = await api.accessToken();
-    if (token == null || epoch != api.sessionScopeEpoch.value || api.sessionChanging) return;
-    final socket = io.io(
-      TamreedyApi.socketNamespaceUrl,
-      io.OptionBuilder()
-          .setTransports(['websocket'])
-          .setAuth({'token': token, 'appType': api.appType})
-          .enableReconnection()
-          .setReconnectionDelay(1000)
-          .setReconnectionDelayMax(15000)
-          .disableAutoConnect()
-          .build(),
-    );
-    _socket = socket;
-    socket.connect();
+    await _channel?.start();
   }
 
   static final _backoff = Expando<_LocationBackoff>();
   static final _jitter = Random();
 
   Future<bool> send(Map<String, dynamic> payload) =>
-      sharedChannel?.sendLocation(payload) ?? _sendLocationSample(_socket,payload);
+      _channel?.sendLocation(payload)??Future.value(false);
 
   Future<bool> sendOrFallback(Map<String, dynamic> payload) async {
     final epoch=api.sessionScopeEpoch.value;
@@ -320,10 +322,7 @@ class LiveLocationChannel {
     }
   }
 
-  void dispose() {
-    _socket?.dispose();
-    _socket = null;
-  }
+  void dispose() { _backoff[api]=null; }
 }
 
 /// Registers this device for FCM with role/app isolation and routes foreground/tap/cold-start pushes.
