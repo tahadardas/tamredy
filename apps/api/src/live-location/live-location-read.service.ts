@@ -37,10 +37,19 @@ export class LiveLocationReadService {
     private readonly geo: GeoIndexService,
   ) {}
 
+  async readForEligibility(nurseId:string,client?:PoolClient):Promise<LiveLocationSnapshot|null> {
+    try {
+      const location=await readLiveLocation({nurseId,redis:this.geo.connection,db:client??this.db,
+        redisEnabled:this.geo.active,allowPostgresFallback:process.env.LOCATION_POSTGRES_FALLBACK_ENABLED==='true'});
+      return location?.sessionId ? location : null;
+    } catch {
+      throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
+    }
+  }
+
   async getNurseLocation(nurseId: string, client?: PoolClient, expectedSessionId?: string): Promise<LiveLocationSnapshot | null> {
     try {
-      const location = await readLiveLocation({nurseId,redis:this.geo.connection,db:client??this.db,
-        redisEnabled:this.geo.active,allowPostgresFallback:process.env.LOCATION_POSTGRES_FALLBACK_ENABLED==='true'});
+      const location = await this.readForEligibility(nurseId,client);
       if (!location?.sessionId || (expectedSessionId && location.sessionId !== expectedSessionId)) return null;
       const sql=`SELECT 1 FROM device_sessions ds JOIN nurses n ON n.user_id=ds.user_id
         WHERE n.id=$1 AND ds.id=$2 AND ds.revoked_at IS NULL`;
@@ -67,7 +76,7 @@ export class LiveLocationReadService {
           if (!replies || replies.length!==batch.length) throw new Error('LIVE_LOCATION_REDIS_INCOMPLETE');
           replies.forEach(([error,hash],index)=>{
             if (error) throw error;
-            const location=decodeRedisLocation(hash as Record<string,string>);
+            const location=decodeRedisLocation((hash??{}) as Record<string,string>);
             if (location && location.sessionId && /^[a-f0-9-]{36}$/i.test(location.sessionId)) locations.set(batch[index]!,location);
           });
         }

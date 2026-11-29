@@ -1,10 +1,11 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
+import { Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 @Injectable()
 export class DbService implements OnModuleDestroy {
   private readonly pool: Pool;
-  constructor() {
+  constructor(@Optional() private readonly metrics?: OperationalMetricsService) {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
     this.pool = new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -21,8 +22,19 @@ export class DbService implements OnModuleDestroy {
       console.error(JSON.stringify({service:'tamreedy-api',event:'database.pool_error',code}));
     });
   }
-  query<T extends QueryResultRow = any>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
-    return this.pool.query<T>(sql, params);
+  async query<T extends QueryResultRow = any>(sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
+    if (!this.metrics) return this.pool.query<T>(sql,params);
+    const client = await this.acquire();
+    let failure: Error|undefined;
+    try { return await client.query<T>(sql,params); }
+    catch (error) {
+      failure=error instanceof Error?error:undefined;
+      throw error;
+    } finally { client.release(failure); }
+  }
+
+  private acquire():Promise<PoolClient> {
+    return this.metrics ? this.metrics.time('database_pool_wait',()=>this.pool.connect()) : this.pool.connect();
   }
   poolStats() {
     return {
@@ -33,7 +45,7 @@ export class DbService implements OnModuleDestroy {
     };
   }
   async transaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
+    const client = await this.acquire();
     try {
       await client.query('BEGIN');
       const result = await run(client);

@@ -20,6 +20,12 @@ export class OperationalMetricsService {
     this.durations.set(name,value);
   }
 
+  async time<T>(name:DurationMetric, work:() => Promise<T>):Promise<T> {
+    const started=performance.now();
+    try { return await work(); }
+    finally { this.observe(name,performance.now()-started); }
+  }
+
   increment(name: 'location_updates_total'|'location_rejections_total'|'voice_calls_started_total'|'voice_signals_total'
     |'private_event_delivery_failures_total'|'realtime_malformed_messages_total'|'realtime_publish_failures_total'
     |'voice_signal_rejections_total'|'private_event_contract_rejections_total', amount = 1) {

@@ -51,7 +51,7 @@ export class GeoIndexService implements OnModuleDestroy {
       ? new Redis(process.env.REDIS_URL, {
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
-          commandTimeout: 1500,
+          commandTimeout: 250,
         })
       : null;
   }

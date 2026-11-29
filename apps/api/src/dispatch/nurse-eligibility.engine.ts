@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { locationPolicyPayload } from '../../../../packages/backend-policy/live-location.mjs';
 import { LiveLocationReadService, type LiveLocationSnapshot } from '../live-location/live-location-read.service.js';
@@ -22,11 +22,22 @@ interface Queryable {
   query<T extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
 }
 
+export interface LockedEligibilityRequest {
+  status:string;
+  booking_mode:string;
+  open_expires_at: Date|string|null;
+  latest_acceptable_arrival_at: Date|string|null;
+  expected_minutes: number|string|null;
+}
+
 interface EligibilityOptions {
   context: EligibilityContext;
   proposedStart?: Date;
   proposedEnd?: Date;
   excludeRequestId?: string;
+  lockedRequest?: LockedEligibilityRequest;
+  lockedFinancialPosition?: Record<string,unknown>;
+  estimatedCommission?: string;
 }
 
 const reason = (code: string, details?: Record<string, unknown>): EligibilityReason => ({
@@ -43,22 +54,33 @@ export class NurseEligibilityEngine {
 
   async evaluate(nurseId:string,requestId:string,options:EligibilityOptions,client?:PoolClient):Promise<NurseEligibilityResult> {
     const runner=this.runner(client);
-    const request=(await runner.query(`SELECT status,open_expires_at,latest_acceptable_arrival_at,
+    const request=options.lockedRequest??(await runner.query<LockedEligibilityRequest>(`SELECT status,open_expires_at,latest_acceptable_arrival_at,
       booking_mode, (SELECT sum(expected_minutes) FROM care_request_items WHERE request_id=care_requests.id) AS expected_minutes FROM care_requests WHERE id=$1`,[requestId])).rows[0];
     if (!request) return {eligible:false,reasons:[reason('NURSE_OR_REQUEST_NOT_FOUND')]};
     const proposedStart=options.proposedStart ?? (request.booking_mode==='INSTANT' ? new Date() : null);
     const proposedEnd=options.proposedEnd ?? (proposedStart ? new Date(proposedStart.getTime()+Number(request.expected_minutes??30)*60000) : null);
-    const useLocation = this.locations && options.context !== 'DEPART';
-    const snapshot=useLocation ? await this.locations!.getNurseLocation(nurseId,client).catch(()=>null) : null;
+    const useLocation = this.locations && ['BROWSE','OFFER','PROPOSAL','ACCEPT','ASSIGN'].includes(options.context) &&
+      request.booking_mode==='INSTANT';
+    let snapshot:LiveLocationSnapshot|null=null;
+    if (useLocation) {
+      try { snapshot=await this.locations!.readForEligibility(nurseId,client); }
+      catch (error) {
+        if (error instanceof ServiceUnavailableException) return {eligible:false,reasons:[reason('LIVE_LOCATION_UNAVAILABLE')]};
+        throw error;
+      }
+    }
     const live=useLocation ? locationPolicyPayload(snapshot) : null;
     // An authoritative Redis-first reader returning no usable location is not
     // permission to silently fall back to PostgreSQL inside the SQL policy.
     const liveInput=useLocation ? JSON.stringify(live??{}) : null;
     const result=await runner.query<{reasons:string[]}>(
-      `SELECT nurse_eligibility_reasons($1,$2,$3,$4,$5,$6::jsonb,NULL,$7) AS reasons`,
+      options.lockedFinancialPosition
+        ? `SELECT nurse_eligibility_reasons_with_mean($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,NULL,$8,$9::jsonb) AS reasons`
+        : `SELECT nurse_eligibility_reasons($1,$2,$3,$4,$5,$6::jsonb,NULL,$7) AS reasons`,
       [nurseId,requestId,options.context,proposedStart?.toISOString()??null,
         proposedEnd?.toISOString()??null,liveInput,
-        process.env.GUARDIAN_NIGHT_POLICY_ENABLED==='true']);
+        process.env.GUARDIAN_NIGHT_POLICY_ENABLED==='true',
+        ...(options.lockedFinancialPosition?[options.estimatedCommission,JSON.stringify(options.lockedFinancialPosition)]:[])]);
     const reasons=(result.rows[0]?.reasons??['NURSE_OR_REQUEST_NOT_FOUND']).map(code=>reason(code));
     const statuses:Record<EligibilityContext,string[]>={BROWSE:['OPEN_FOR_PROPOSALS'],OFFER:['OFFERING'],
       PROPOSAL:['OPEN_FOR_PROPOSALS'],ACCEPT:['OFFERING','OPEN_FOR_PROPOSALS','SCHEDULED'],

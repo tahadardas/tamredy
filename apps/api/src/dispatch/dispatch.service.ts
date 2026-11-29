@@ -1,3 +1,4 @@
+import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
@@ -25,6 +26,7 @@ export class DispatchService {
     private readonly routes: RoutesService,
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
     @Optional() private readonly workStatus = new NurseWorkStatusDerivationService(liveLocationRead),
+    @Optional() private readonly metrics = new OperationalMetricsService(),
   ) {}
 
   async offersForUser(userId: string, after: string|null=null, limit=20) {
@@ -69,13 +71,15 @@ export class DispatchService {
   }
 
   async accept(userId: string, offerId: string) {
-    return this.db.transaction(async c => {
+    return this.metrics.time('assignment_transaction_duration',()=>this.db.transaction(async c => {
       const lookup = await c.query(`SELECT o.request_id,o.nurse_id FROM request_offers o
         JOIN nurses n ON n.id=o.nurse_id WHERE o.id=$1 AND n.user_id=$2`,[offerId,userId]);
       if(!lookup.rowCount) missing();
       const {request_id:requestId,nurse_id:nurseId}=lookup.rows[0];
       // The order of locks is consistent for every mutation: request, nurse, offer.
-      const rr=await c.query(`SELECT * FROM care_requests WHERE id=$1 FOR UPDATE`,[requestId]);
+      const rr=await this.metrics.time('request_lock_wait',()=>c.query(`SELECT r.*,
+        (SELECT sum(expected_minutes)::int FROM care_request_items WHERE request_id=r.id) AS expected_minutes
+        FROM care_requests r WHERE r.id=$1 FOR UPDATE OF r`,[requestId]));
       const request=rr.rows[0];
       const nightPolicy = process.env.GUARDIAN_NIGHT_POLICY_ENABLED === 'true';
       const companion = nightPolicy ? (await c.query(`WITH review AS (
@@ -85,10 +89,9 @@ export class DispatchService {
         WHERE v.request_id=$1 AND v.nurse_id=$2 AND v.confirmed_at IS NOT NULL
           AND r.decision='REQUIRE_COMPANION' AND r.effective_until>clock_timestamp()`,
       [requestId,nurseId])).rows[0]?.companion_id : undefined;
-      const nr=companion
-        ? await c.query('SELECT * FROM nurses WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[nurseId,companion]])
-        : await c.query('SELECT * FROM nurses WHERE id=$1 FOR UPDATE',[nurseId]);
-      const nurse=companion ? nr.rows.find(row => row.id===nurseId) : nr.rows[0];
+      await this.metrics.time('nurse_lock_wait',()=>c.query(
+        'SELECT id FROM nurses WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+        [companion?[nurseId,companion]:[nurseId]]));
       const oo=await c.query(`SELECT status, expires_at > clock_timestamp() AS unexpired
         FROM request_offers WHERE id=$1 FOR UPDATE`,[offerId]);
       const offer=oo.rows[0];
@@ -109,16 +112,12 @@ export class DispatchService {
       if(!offer || offer.status!=='OPEN' || !offer.unexpired) gone();
       // BUG-018: pass expected instant visit window [now, now + expectedMinutes] so
       // NurseEligibilityEngine + Exclusion Constraints enforce schedule conflicts uniformly.
-      const minsRow = (await c.query(
-        `SELECT coalesce(sum(expected_minutes), 30)::int AS total_mins
-         FROM care_request_items WHERE request_id=$1`,
-        [requestId],
-      )).rows[0];
-      const expectedMins = Math.max(15, Number(minsRow?.total_mins ?? 30));
+      const expectedMins = Math.max(15,Number(request.expected_minutes??30));
       const plannedStart = new Date();
       const plannedEnd = new Date(plannedStart.getTime() + expectedMins * 60_000);
       const assigned = await this.assignments.assignLocked(c, {
         request,
+        lockedEligibilityRequest:request,
         nurseId,
         actor: 'NURSE',
         actorUserId: userId,
@@ -133,7 +132,7 @@ export class DispatchService {
         VALUES($1,$2)`, [assignmentId,companion]);
       await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
         VALUES($1,$2,'request.assigned',$3::jsonb)`,[requestId,userId,JSON.stringify({assignmentId,nurseId})]);
-      await c.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
+      await this.metrics.time('outbox_insert_duration',()=>c.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
         VALUES('request.assigned',$1,$2::jsonb)`,[
         requestId,
         JSON.stringify(buildNotificationPayload({
@@ -147,9 +146,9 @@ export class DispatchService {
           entityVersion: Number(request.version) + 1,
           extra: { nurseId },
         })),
-      ]);
+      ]));
       return {assignmentId,requestId,status:'ASSIGNED',replayed:false,commissionEstimate:assigned.commissionEstimate};
-    });
+    }));
   }
 
   async decline(userId: string, offerId: string) {

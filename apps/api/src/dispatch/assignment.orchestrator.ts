@@ -1,11 +1,12 @@
+import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { assertCashCurrency } from '../pricing/cash-currency.js';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { conflict } from '../common/errors.js';
 import { transitionRequest, type RequestStatus, type RequestTransitionActor } from '../requests/request-lifecycle.js';
 import { fromMinor,toMinor } from '../wallet/ledger.service.js';
 import { closeOpenOffers } from './offer-outbox.js';
-import { NurseEligibilityEngine } from './nurse-eligibility.engine.js';
+import { NurseEligibilityEngine, type LockedEligibilityRequest } from './nurse-eligibility.engine.js';
 import { snapshotTravelDistance } from './travel-distance.js';
 
 interface AssignmentRequestSnapshot {
@@ -20,6 +21,7 @@ interface AssignmentRequestSnapshot {
 interface AssignInput {
   request: AssignmentRequestSnapshot;
   nurseId: string;
+  lockedEligibilityRequest?: LockedEligibilityRequest;
   actor: RequestTransitionActor;
   actorUserId: string;
   source: 'INSTANT_OFFER' | 'MARKETPLACE_PROPOSAL' | 'SCHEDULED' | 'ADMIN';
@@ -42,26 +44,20 @@ export interface AssignmentOutcome {
 export class AssignmentOrchestrator {
   constructor(
     private readonly eligibility: NurseEligibilityEngine,
+    @Optional() private readonly metrics = new OperationalMetricsService(),
   ) {}
 
   async assignLocked(client: PoolClient, input: AssignInput): Promise<AssignmentOutcome> {
-    const eligibility = await this.eligibility.evaluate(input.nurseId, input.request.id, {
-      context: 'ASSIGN',
-      proposedStart: input.plannedStart,
-      proposedEnd: input.plannedEnd,
-      excludeRequestId: input.request.id,
-    }, client);
-    if (!eligibility.eligible) conflict(eligibility.reasons[0]?.code ?? 'NURSE_NOT_ELIGIBLE');
-    if (eligibility.acceptedLocationSnapshot) {
-      await snapshotTravelDistance(client,input.request.id,eligibility.acceptedLocationSnapshot,input.request.version);
-    }
-
     const currencyCode = input.request.currency_code;
     if (!currencyCode) conflict('CURRENCY_CODE_REQUIRED');
     assertCashCurrency(currencyCode);
-    const policy = (await client.query(`SELECT *,($3::numeric-reservation_amount)::text AS estimated_nurse_share
-      FROM resolve_nurse_commission($1,$2,$3)`,
-      [input.nurseId,input.request.commission_bps,input.request.price_amount])).rows[0];
+    const requester=(await client.query(`SELECT u.status,u.closure_requested_at FROM users u
+      JOIN care_requests r ON r.requester_user_id=u.id WHERE r.id=$1 FOR SHARE OF u`,[input.request.id])).rows[0];
+    if (requester?.closure_requested_at) conflict('ACCOUNT_CLOSURE_PENDING');
+    if (requester?.status!=='ACTIVE') conflict('REQUESTER_ACCOUNT_INACTIVE');
+    const policy = (await this.metrics.time('commission_duration',()=>client.query(
+      `SELECT *,($3::numeric-reservation_amount)::text AS estimated_nurse_share FROM resolve_nurse_commission($1,$2,$3)`,
+      [input.nurseId,input.request.commission_bps,input.request.price_amount]))).rows[0];
     if (!policy) conflict('COMMISSION_POLICY_UNAVAILABLE');
     const estimated = toMinor(policy.reservation_amount);
     const account = (await client.query(`SELECT * FROM nurse_financial_currency_accounts
@@ -69,12 +65,24 @@ export class AssignmentOrchestrator {
     if (!account) conflict('FINANCIAL_SETUP_REQUIRED');
     const position=(await client.query(`SELECT * FROM nurse_currency_financial_position($1,$2)`,
       [input.nurseId,currencyCode])).rows[0];
-    if (position.blocked) conflict(position.reason_codes[0] ?? 'SETTLEMENT_REQUIRED');
+    const eligibility=await this.metrics.time('eligibility_duration',()=>this.eligibility.evaluate(input.nurseId,input.request.id,{
+      context:'ASSIGN',proposedStart:input.plannedStart,proposedEnd:input.plannedEnd,excludeRequestId:input.request.id,
+      lockedRequest:input.lockedEligibilityRequest,lockedFinancialPosition:position,estimatedCommission:policy.reservation_amount,
+    },client));
+    if (!eligibility.eligible) {
+      const code=eligibility.reasons[0]?.code??'NURSE_NOT_ELIGIBLE';
+      if (code==='LIVE_LOCATION_UNAVAILABLE') throw new ServiceUnavailableException({code});
+      conflict(code);
+    }
+    if (eligibility.acceptedLocationSnapshot) {
+      await snapshotTravelDistance(client,input.request.id,eligibility.acceptedLocationSnapshot,input.request.version);
+    }
     const prepaidAvailable=toMinor(position.available_prepaid);
     const prepaidAmount=estimated<prepaidAvailable?estimated:prepaidAvailable;
     const creditAmount=estimated-prepaidAmount;
     if (account.financial_model==='PREPAID' && creditAmount>0n) conflict('INSUFFICIENT_PREPAID_BALANCE');
     if (creditAmount>toMinor(position.available_credit)) conflict('FINANCIAL_LIMIT_REACHED');
+    const reserveStarted=performance.now();
     const reservation=await client.query(`INSERT INTO financial_reservations(
       account_id,amount,reference_id,status,nurse_id,prepaid_amount,credit_amount,currency_code,currency_account_id
     ) VALUES($1,$2,$3,'HELD',$4,$5,$6,$7,$8)
@@ -88,6 +96,7 @@ export class AssignmentOrchestrator {
       [account.id,fromMinor(estimated)]);
     }
 
+    this.metrics.observe('reservation_duration',performance.now()-reserveStarted);
     const commissionSnapshot = {
       baseCommissionBps:policy.base_bps,
       appliedCommissionBps:policy.applied_bps,
@@ -158,12 +167,12 @@ export class AssignmentOrchestrator {
       if (reserved.rowCount !== 1) conflict('NURSE_NOT_AVAILABLE');
     }
 
-    await closeOpenOffers(
+    await this.metrics.time('outbox_insert_duration',()=>closeOpenOffers(
       client,
       input.request.id,
       'ASSIGNED',
       input.source === 'INSTANT_OFFER' ? input.sourceId : undefined,
-    );
+    ));
     await client.query('DELETE FROM dispatch_jobs WHERE request_id=$1', [input.request.id]);
 
     return { assignmentId, requestId: input.request.id, nurseId: input.nurseId, status: 'ASSIGNED',
