@@ -1,8 +1,24 @@
 import { Injectable } from '@nestjs/common';
 
+const durationBuckets=[1,2.5,5,10,25,50,100,200,300,500,1000,2500] as const;
+type DurationMetric='auth_duration'|'rate_limit_duration'|'database_pool_wait'|'request_lock_wait'|
+  'nurse_lock_wait'|'eligibility_duration'|'commission_duration'|'reservation_duration'|
+  'assignment_transaction_duration'|'outbox_insert_duration';
+
 @Injectable()
 export class OperationalMetricsService {
   private readonly counters = new Map<string, number>();
+  private readonly durations = new Map<DurationMetric,{count:number;sum:number;buckets:number[]}>();
+
+  observe(name:DurationMetric, milliseconds:number):void {
+    const value=this.durations.get(name) ?? {count:0,sum:0,buckets:durationBuckets.map(()=>0)};
+    value.count++;
+    value.sum+=milliseconds;
+    durationBuckets.forEach((bound,index)=>{
+      if (milliseconds<=bound) value.buckets[index]=(value.buckets[index]??0)+1;
+    });
+    this.durations.set(name,value);
+  }
 
   increment(name: 'location_updates_total'|'location_rejections_total'|'voice_calls_started_total'|'voice_signals_total'
     |'private_event_delivery_failures_total'|'realtime_malformed_messages_total'|'realtime_publish_failures_total'
@@ -14,6 +30,12 @@ export class OperationalMetricsService {
     const lines = ['# Tamreedy operational counters (process-local; aggregate by Prometheus)'];
     for (const [name, value] of [...this.counters.entries()].sort(([a], [b]) => a.localeCompare(b))) {
       lines.push(`# TYPE tamreedy_${name} counter`, `tamreedy_${name} ${value}`);
+    }
+    for (const [name,value] of this.durations) {
+      const prefix=`tamreedy_${name}_milliseconds`;
+      lines.push(`# TYPE ${prefix} histogram`);
+      durationBuckets.forEach((bound,index)=>lines.push(`${prefix}_bucket{le="${bound}"} ${value.buckets[index]}`));
+      lines.push(`${prefix}_bucket{le="+Inf"} ${value.count}`,`${prefix}_count ${value.count}`,`${prefix}_sum ${value.sum}`);
     }
     lines.push(`# TYPE tamreedy_process_uptime_seconds gauge`, `tamreedy_process_uptime_seconds ${Math.floor(process.uptime())}`);
     const memory = process.memoryUsage();

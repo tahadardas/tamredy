@@ -2,8 +2,11 @@ import { NurseFinancialAccountService } from './nurses/nurse-financial-account.s
 import { ReadinessService } from './capabilities/readiness.service.js';
 import { FeatureCapabilitiesService } from './capabilities/feature-capabilities.service.js';
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { RequestIdentityService } from './auth/request-identity.service.js';
+import { AuthenticatedRateLimitGuard } from './rate-limit/authenticated-rate-limit.guard.js';
+import { RateLimitPolicyService, RateLimitResponseFilter } from './rate-limit/rate-limit-policy.service.js';
+import { RateLimitStorageService } from './rate-limit/rate-limit-storage.service.js';
 import { DbService } from './db/db.service.js';
 import { ReferenceCacheService } from './cache/reference-cache.service.js';
 import { AuthGuard } from './auth/auth.guard.js';
@@ -156,17 +159,13 @@ import { AdminScheduleService } from './admin/admin-schedule.service.js';
 import { RequestRecordService } from './admin/request-record.service.js';
 
 @Module({
-  imports: [
-    ThrottlerModule.forRoot([{
-      ttl: 60000,
-      limit: 120,
-    }]),
-  ],
   controllers:[AuthController,AppController,CatalogController,RequestsController,NursesController,ReviewsController,WalletController,AdminController,AdminReportsController,AdminUsersController,AdminNursesController,AdminSettingsController,RegionsPublicController,AdminRegionsController,RegistrationController,NurseOnboardingController,ApplicationsPublicController,AdminApplicationsController,AccountController,DevicesController,RoutesController,PricingController,AdminBusinessController,AdminFeesController,AdminDispatchController,MarketingController,MeController,ReferralController,NurseMeController,CommitmentController,AppealsController,SavedPlacesController,SafetyController,StaffCasesController,TrustedContactsController,DirectoryController,ShiftsController,NightPolicyController,VisitRiskController,EvidenceController,RetentionController,ChatController,TrustController,NurseCalendarController,CarePlansController,HealthRecordsController,ClinicalReportsController,ClinicalApprovalController,FavoritesController,PackagesController,NurseFinancialController,VoiceController,NotificationsController,MarketplaceController,ProposalsController,BookingModeController,AdminBookingController,RequestRecordController,AdminScheduleController],
   providers:[
     ReadinessService,FeatureCapabilitiesService,
     RequestRecordService,AdminScheduleService,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    RequestIdentityService,RateLimitPolicyService,RateLimitStorageService,
+    { provide: APP_FILTER, useClass: RateLimitResponseFilter },
+    { provide: APP_GUARD, useClass: AuthenticatedRateLimitGuard },
     DocStore,PromoService,AutoDiscountService,FeesService,DuesService,ReferralService,PricingCompositionService,RoutesService,AuthService,{provide:SmsProvider,useClass:DevConsoleSms},DbService,ReferenceCacheService,OperationalMetricsService,AuthGuard,RequestsService,AssignmentLocationAuthorizationService,RequestRecoveryService,RequestItemsService,ClinicalApprovalRepository,ClinicalApprovalService,AssignmentOrchestrator,BillingService,FinancialReservationsService,GeoIndexService,LocationValidator,LocationPersistenceService,TrackingAuthorizationService,LiveLocationService,LiveLocationReadService,DispatchService,NursesService,ReviewsService,CommitmentService,AppealsService,LiveGateway,SavedPlacesRepository,SavedPlacesService,SafetyRepository,SafetyService,CheckinsRepository,CheckinsService,StaffCasesRepository,StaffCasesService,TrustedContactsRepository,TrustedContactsService,SafeAbortRepository,SafeAbortService,DirectoryRepository,DirectoryService,ShiftsRepository,ShiftsService,HandoversService,NightPolicyService,VisitRiskService,EvidenceRepository,EvidenceService,RetentionService,ChatService,TrustService,NurseCalendarService,CarePlansService,HealthRecordsService,ClinicalReportsService,FavoritesService,PackagesService,LedgerService,NurseFinancialService,NurseFinancialAccountService,VoiceService,NotificationsService,NurseEligibilityEngine,MarketplaceEligibilityService,MarketplaceService,ProposalsService,AssignmentService,BookingModeService,AdminBookingService,
     TestVerificationProvider,SmsVerificationProvider,WhatsAppVerificationProvider,
     {
