@@ -60,7 +60,7 @@ test('upgrade through RC5 and then RC6 preserves historical visits, receipts and
   }
   const changes=migrate();
   assert.match(changes,/applied: 097_/);
-  assert.match(changes,/applied: 102_/);
+  assert.match(changes,/applied: 104_/);
   assert.equal(migrate().trim(),'');
   const preserved=(await q(`SELECT b.display_name,r.address_text,c.amount::text,c.transaction_id,i.total_amount::text
     FROM care_requests r JOIN beneficiaries b ON b.id=r.beneficiary_id JOIN invoices i ON i.request_id=r.id

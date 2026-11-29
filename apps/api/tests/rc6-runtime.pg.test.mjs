@@ -90,3 +90,50 @@ test('RC6 partitions financial history by assignment and protects the single liv
   assert.equal((await client.query("SELECT status FROM financial_reservations WHERE id=$1",[hold1])).rows[0].status,'RELEASED');
   assert.equal((await client.query("SELECT status FROM financial_reservations WHERE id=$1",[hold2])).rows[0].status,'HELD');
 });
+
+test('RC6 offer paging keeps a single committed-set revision for 45 offers',{
+  skip:!process.env.TEST_DATABASE_URL,
+},async t=>{
+  const url=new URL(process.env.TEST_DATABASE_URL);
+  assert.equal(url.hostname,'127.0.0.1');
+  assert.match(url.pathname,/^\/tamreedy_test_/);
+  const pool=new pg.Pool({connectionString:url.href});
+  const client=await pool.connect();
+  t.after(async()=>{await client.query('ROLLBACK');client.release();await pool.end();});
+  await client.query('BEGIN');
+  const r=await client.query(`WITH auth AS (
+    INSERT INTO users(phone_e164,role) VALUES($1,'NURSE'),($2,'PATIENT') RETURNING id,role
+  ), n AS (
+    INSERT INTO nurses(user_id) SELECT id FROM auth WHERE role='NURSE' RETURNING id,user_id
+  ), b AS (
+    INSERT INTO beneficiaries(owner_user_id,display_name,consent_status)
+      SELECT id,'مستفيد اصطناعي','GRANTED' FROM auth WHERE role='PATIENT' RETURNING id,owner_user_id
+  ), orders AS (
+    INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,location_source,address_text,
+      price_amount,currency_code,commission_bps)
+    SELECT b.owner_user_id,b.id,(SELECT id FROM services LIMIT 1),
+      ST_SetSRID(ST_MakePoint(36.2,33.5),4326)::geography,'MANUAL_PIN','دمشق',100,'SYP_NEW',0
+    FROM b CROSS JOIN generate_series(1,45) RETURNING id
+  ), created AS (
+    INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at)
+      SELECT orders.id,n.id,1,now()+interval '60 seconds' FROM orders,n RETURNING id
+  )
+  SELECT n.user_id,(SELECT count(*)::integer FROM created) AS offers FROM n`,[randomUUID(),randomUUID()]);
+  assert.equal(r.rows[0].offers,45);
+  const {DispatchService}=await import('../dist/dispatch/dispatch.service.js');
+  const dispatch=new DispatchService(client);
+  const user=r.rows[0].user_id;
+  const first=await dispatch.offerPage(user,null);
+  assert.equal(first.items.length,20);
+  assert.equal(first.hasMore,true);
+  const second=await dispatch.offerPage(user,first.nextCursor,first.snapshotId);
+  const third=await dispatch.offerPage(user,second.nextCursor,second.snapshotId);
+  assert.equal(third.complete,true);
+  assert.equal(third.items.length,5);
+  assert.equal(third.snapshotId,first.snapshotId);
+  const all=[...first.items,...second.items,...third.items];
+  assert.equal(new Set(all.map(row=>row.id)).size,45);
+  assert.ok(all.every(row=>!('patient_lat' in row)&&!('patient_lng' in row)));
+  await client.query("UPDATE request_offers SET status='CLOSED' WHERE id=$1",[all[0].id]);
+  await assert.rejects(dispatch.offerPage(user,first.nextCursor,first.snapshotId),{status:409});
+});

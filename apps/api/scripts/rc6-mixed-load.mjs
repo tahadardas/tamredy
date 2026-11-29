@@ -209,6 +209,15 @@ try {
   console.log(JSON.stringify(outcome));
   assert.equal(errors.length,0);
   assert.deepEqual(breaches,[]);
+} catch(error) {
+  if (results.length!==3) {
+    await writeFile('deploy/rc6-validation/load-rc6.json',JSON.stringify({
+      sourceCommit:process.env.RC6_SOURCE,poolMax:apiDb.poolStats().max,status:'FAILED',
+      stage:'workload-invariant',message:error instanceof Error?error.message:'Unknown error',
+      levels:results,httpErrors:errors,unexpected429:errors.filter(item=>item.httpStatus===429).length,
+    },null,2)+'\n');
+  }
+  throw error;
 } finally {
   clearInterval(sampler);
   await closeLocationReader();

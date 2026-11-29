@@ -75,21 +75,23 @@ export class DispatchService {
     });
   }
 
-  private async offerRevision(userId:string):Promise<string> {
-    return String((await this.db.query(`SELECT coalesce(r.revision,0)::text AS revision FROM nurses n
-      LEFT JOIN nurse_offer_revisions r ON r.nurse_id=n.id WHERE n.user_id=$1`,[userId])).rows[0]?.revision??'0');
+  private async offerRevision(userId:string,snapshotAt:Date):Promise<string> {
+    return String((await this.db.query(`SELECT nurse_open_offer_revision(
+      (SELECT id FROM nurses WHERE user_id=$1),$2
+    ) AS revision`,[userId,snapshotAt])).rows[0]?.revision);
   }
 
   async offerPage(userId:string,after:string|null,providedSnapshot?:string,deviceSessionId?:string) {
-    const revision=await this.offerRevision(userId);
-    const supplied=providedSnapshot?.match(/^(\d{1,20})\.(\d{13})$/);
+    const supplied=providedSnapshot?.match(/^([0-9a-f]{64})\.(\d{13})$/);
     const milliseconds=supplied?Number(supplied[2]):Date.now();
-    if ((after && !providedSnapshot) || (providedSnapshot && (!supplied || supplied[1]!==revision ||
+    if ((after && !providedSnapshot) || (providedSnapshot && (!supplied ||
       milliseconds>Date.now()+1000 || milliseconds<Date.now()-120_000))) conflict('OFFER_SNAPSHOT_CHANGED');
     const snapshotAt=new Date(milliseconds);
+    const revision=await this.offerRevision(userId,snapshotAt);
+    if (supplied && supplied[1]!==revision) conflict('OFFER_SNAPSHOT_CHANGED');
     const snapshotId=`${revision}.${milliseconds}`;
     const rows=await this.offersForUser(userId,after,21,snapshotAt,deviceSessionId);
-    if (revision!==await this.offerRevision(userId)) conflict('OFFER_SNAPSHOT_CHANGED');
+    if (revision!==await this.offerRevision(userId,snapshotAt)) conflict('OFFER_SNAPSHOT_CHANGED');
     const items=rows.slice(0,20);
     const hasMore=rows.length>20;
     return {items,complete:!hasMore,hasMore,snapshotId,snapshotAt:snapshotAt.toISOString(),
