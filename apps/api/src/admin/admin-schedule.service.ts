@@ -1,3 +1,4 @@
+import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { cancelRequestAdministratively } from '../requests/cancellation.service.js';
 import { Injectable } from '@nestjs/common';
 import { conflict, missing } from '../common/errors.js';
@@ -5,7 +6,8 @@ import { DbService } from '../db/db.service.js';
 
 @Injectable()
 export class AdminScheduleService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly db: DbService,
+    private readonly workStatus = new NurseWorkStatusDerivationService()) {}
 
   async list(removed: boolean, page: number) {
     const visits = await this.db.query(`SELECT r.id,r.status,r.status AS "requestStatus",r.version,r.address_text,s.appointment_at,
@@ -55,7 +57,7 @@ export class AdminScheduleService {
   cancel(actor: string, id: string, reason: string, expectedVersion: number, key?: string) {
     return this.db.transaction(async c => {
       if (!(await c.query('SELECT 1 FROM scheduled_visits WHERE request_id=$1',[id])).rowCount) missing();
-      return cancelRequestAdministratively(c,actor,id,{reason,expectedVersion,idempotencyKey:key??''});
+      return cancelRequestAdministratively(c,actor,id,{reason,expectedVersion,idempotencyKey:key??''},this.workStatus);
     });
   }
 

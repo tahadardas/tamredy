@@ -1,3 +1,4 @@
+import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { conflict, gone, missing } from '../common/errors.js';
@@ -23,6 +24,7 @@ export class DispatchService {
     private readonly fees: FeesService,
     private readonly routes: RoutesService,
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
+    @Optional() private readonly workStatus = new NurseWorkStatusDerivationService(liveLocationRead),
   ) {}
 
   async offersForUser(userId: string, after: string|null=null, limit=20) {
@@ -368,13 +370,15 @@ export class DispatchService {
             rule.includedMinutes=Math.max(1,Number(delivered.included_minutes));
           }
           const bill=computeBill(rule,Number(t.rows[0]?.secs??0),{promo:request.promo_snapshot,fees:pricing.fees??null,
-            arrivedAt:new Date(t.rows[0]?.started_at??Date.now()),travelMeters:Number(request.travel_distance_m??0),commissionBps:bps});
+            arrivedAt:new Date(t.rows[0]?.started_at??Date.now()),travelMeters:request.travel_distance_m==null?null:Number(request.travel_distance_m),commissionBps:bps});
           await c.query(`UPDATE care_requests SET service_minutes=$2,gross_amount=$3,discount_amount=$4,surcharge_amount=$5,distance_fee=$6,tax_amount=$7,
             amount_due=$8::numeric,commission_bps_applied=$9,commission_amount=$10,nurse_earning=$11,owed_to_company=$12,
             payment_status=CASE WHEN $8::numeric=0 THEN 'PAID' ELSE 'DUE' END,billed_at=now() WHERE id=$1`,
             [requestId,bill.minutes,bill.gross,bill.discount,bill.surcharge,bill.distanceFee,bill.tax,bill.due,bill.commissionBps,bill.commission,bill.nurseEarning,bill.owedToCompany]);
+          if (bill.travelDistanceStatus==='UNRESOLVED') await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
+            VALUES($1,$2,'billing.travel_distance_unresolved')`,[requestId,userId]);
           await this.billing.issueInvoice(
-            c,requestId,t.rows[0].id,nurseId,request.currency_code ?? 'SYP_NEW',bill,pricing,
+            c,requestId,t.rows[0].id,nurseId,request.currency_code ?? 'SYP_NEW',bill,{...pricing,travelDistanceStatus:bill.travelDistanceStatus},
           );
         }
       }
@@ -389,9 +393,7 @@ export class DispatchService {
         metadata: { assignmentId, nurseId },
       });
       if(action==='complete') {
-        await c.query(`UPDATE nurses SET work_status=CASE WHEN availability_intent='AVAILABLE'
-          AND last_heartbeat_at>now()-interval '120 seconds' THEN 'AVAILABLE'
-          WHEN availability_intent='PAUSED' THEN 'PAUSED' ELSE 'OFFLINE' END,updated_at=now() WHERE id=$1`,[nurseId]);
+        await this.workStatus.restore(c,nurseId);
       } else {
         await c.query('UPDATE nurses SET work_status=$2,updated_at=now() WHERE id=$1',[nurseId,target.nurse]);
       }

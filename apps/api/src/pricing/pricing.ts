@@ -122,7 +122,7 @@ export function commissionFor(serviceBps: number, tiers: Tier[], reputation: num
 }
 
 export interface BillContext {
-  promo?: PromoRule | null; fees?: FeeSettings | null; arrivedAt?: Date; travelMeters?: number; commissionBps: number;
+  promo?: PromoRule | null; fees?: FeeSettings | null; arrivedAt?: Date; travelMeters?: number | null; commissionBps: number;
 }
 /** The complete bill. Commission is taken on the service value (time + surcharges), the travel fee goes entirely to the nurse,
  *  promo discounts are funded by the company, and tax is a separate pass-through line. */
@@ -132,7 +132,8 @@ export function computeBill(rule: PricingRule, secondsAtPatient: number, ctx: Bi
   const timeGross = grossFor(rule, minutes);
   const s = surchargeFlags(fees, ctx.arrivedAt ?? new Date());
   const surcharge = Math.round((timeGross * s.percent) / 100);
-  const distanceFee = distanceFeeFor(fees, ctx.travelMeters ?? 0);
+  const travelDistanceStatus = !fees.distanceEnabled ? 'DISABLED' : ctx.travelMeters==null ? 'UNRESOLVED' : 'VERIFIED';
+  const distanceFee = ctx.travelMeters==null ? 0 : distanceFeeFor(fees,ctx.travelMeters);
   const serviceValue = timeGross + surcharge;
   const discount = discountFor(serviceValue, ctx.promo);
   const subtotal = serviceValue - discount + distanceFee;
@@ -144,7 +145,7 @@ export function computeBill(rule: PricingRule, secondsAtPatient: number, ctx: Bi
   const nurseEarning = serviceValue - commission + distanceFee;
   return {
     minutes, timeGross, nightApplied: s.night, holidayApplied: s.holiday, surchargePercent: s.percent, surcharge, distanceFee,
-    gross: serviceValue, discount, tax, due, commissionBps: ctx.commissionBps, commission, nurseEarning,
+    travelDistanceStatus, gross: serviceValue, discount, tax, due, commissionBps: ctx.commissionBps, commission, nurseEarning,
     /** What the nurse must hand to the company out of the cash collected (negative = company owes the nurse). */
     owedToCompany: due - nurseEarning,
     companyNet: commission - discount,

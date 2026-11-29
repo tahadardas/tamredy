@@ -1,3 +1,4 @@
+import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { FeatureCapabilitiesService } from '../capabilities/feature-capabilities.service.js';
 import { cancelRequest, cancellationClassification } from './cancellation.service.js';
 import type { CancelRequestDto } from './cancel-request.dto.js';
@@ -26,6 +27,7 @@ export class RequestsService {
     private readonly pricingComposition: PricingCompositionService = new PricingCompositionService(promos, fees, autos),
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
     @Optional() private readonly capabilities: FeatureCapabilitiesService = new FeatureCapabilitiesService(db),
+    private readonly workStatus = new NurseWorkStatusDerivationService(),
   ) {}
   async create(userId: string, dto: CreateRequestDto, key: string) {
     if (!key || key.length > 128) invalid('Idempotency-Key required, maximum 128 chars');
@@ -323,7 +325,7 @@ export class RequestsService {
       requiresAcknowledgement: classification === 'EN_ROUTE_COUNTED' };
   }
   async cancel(userId: string, requestId: string, dto: CancelRequestDto = {}) {
-    return this.db.transaction(client => cancelRequest(client, userId, requestId, dto));
+    return this.db.transaction(client => cancelRequest(client, userId, requestId, dto,this.workStatus));
   }
   async track(userId:string, requestId:string) {
     const r=await this.db.query(`SELECT a.nurse_id,cr.id,cr.status,cr.version,cr.booking_mode,cr.clinical_approval_status,
