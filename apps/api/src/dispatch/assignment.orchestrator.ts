@@ -83,19 +83,18 @@ export class AssignmentOrchestrator {
     if (account.financial_model==='PREPAID' && creditAmount>0n) conflict('INSUFFICIENT_PREPAID_BALANCE');
     if (creditAmount>toMinor(position.available_credit)) conflict('FINANCIAL_LIMIT_REACHED');
     const reserveStarted=performance.now();
-    const reservation=await client.query(`INSERT INTO financial_reservations(
-      account_id,amount,reference_id,status,nurse_id,prepaid_amount,credit_amount,currency_code,currency_account_id
-    ) VALUES($1,$2,$3,'HELD',$4,$5,$6,$7,$8)
-    ON CONFLICT(account_id,reference_id) DO NOTHING RETURNING id`,[
+    await client.query(`WITH held AS (
+      INSERT INTO financial_reservations(
+        account_id,amount,reference_id,status,nurse_id,prepaid_amount,credit_amount,currency_code,currency_account_id
+      ) VALUES($1,$2,$3,'HELD',$4,$5,$6,$7,$8)
+      ON CONFLICT(account_id,reference_id) DO NOTHING RETURNING currency_account_id,amount
+    )
+    UPDATE nurse_financial_currency_accounts a SET reserved_balance=a.reserved_balance+held.amount,
+      version=a.version+1,updated_at=statement_timestamp()
+    FROM held WHERE a.id=held.currency_account_id AND held.amount>0`,[
       `NURSE_FINANCIAL:${input.nurseId}:${currencyCode}`,fromMinor(estimated),input.request.id,input.nurseId,
       fromMinor(prepaidAmount),fromMinor(creditAmount),currencyCode,account.id,
     ]);
-    if (reservation.rowCount && estimated>0n) {
-      await client.query(`UPDATE nurse_financial_currency_accounts
-        SET reserved_balance=reserved_balance+$2,version=version+1,updated_at=statement_timestamp() WHERE id=$1`,
-      [account.id,fromMinor(estimated)]);
-    }
-
     this.metrics.observe('reservation_duration',performance.now()-reserveStarted);
     const commissionSnapshot = {
       baseCommissionBps:policy.base_bps,
@@ -154,12 +153,8 @@ export class AssignmentOrchestrator {
       actorUserId: input.actorUserId,
       reason: `${input.source}_ASSIGNED`,
       metadata: { sourceId: input.sourceId, assignmentId, nurseId: input.nurseId },
+      assignmentWindow:{start:input.plannedStart,end:input.plannedEnd},
     });
-
-    await client.query(`UPDATE care_requests SET marketplace_status='ASSIGNED',
-      scheduled_start_at=coalesce($2,scheduled_start_at),scheduled_end_at=coalesce($3,scheduled_end_at),
-      closed_at=coalesce(closed_at,statement_timestamp()),close_reason=coalesce(close_reason,'ASSIGNED')
-      WHERE id=$1`, [input.request.id, input.plannedStart?.toISOString() ?? null, input.plannedEnd?.toISOString() ?? null]);
 
     if (input.reserveImmediately) {
       const reserved = await client.query(`UPDATE nurses SET work_status='RESERVED',updated_at=statement_timestamp()
@@ -173,7 +168,6 @@ export class AssignmentOrchestrator {
       'ASSIGNED',
       input.source === 'INSTANT_OFFER' ? input.sourceId : undefined,
     ));
-    await client.query('DELETE FROM dispatch_jobs WHERE request_id=$1', [input.request.id]);
 
     return { assignmentId, requestId: input.request.id, nurseId: input.nurseId, status: 'ASSIGNED',
       commissionEstimate: {currencyCode, estimatedCommission:commissionSnapshot.reservationAmount,

@@ -1,5 +1,6 @@
+import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { createHmac } from 'node:crypto';
-import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, Injectable } from '@nestjs/common';
+import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, Injectable, Optional } from '@nestjs/common';
 import { RateLimitStorageService } from './rate-limit-storage.service.js';
 
 const minute=60_000;
@@ -29,7 +30,8 @@ export class RateLimitResponseFilter implements ExceptionFilter<RateLimitExcepti
 
 @Injectable()
 export class RateLimitPolicyService {
-  constructor(private readonly storage: RateLimitStorageService) {}
+  constructor(private readonly storage: RateLimitStorageService,
+    @Optional() private readonly metrics: OperationalMetricsService = new OperationalMetricsService()) {}
 
   async enforce(operation:RateOperation, subject:string, scope='user', multiplier=1): Promise<void> {
     const auth=operation.startsWith('AUTH_');
@@ -41,7 +43,7 @@ export class RateLimitPolicyService {
       : !auth && process.env.RATE_LIMIT_OPERATIONS_LOCAL_FALLBACK!=='false');
     // Hash every subject, including account identifiers, addresses and refresh token identifiers.
     const key=createHmac('sha256',process.env.JWT_SECRET ?? 'local-rate-limit').update(`${operation}:${scope}:${subject}`).digest('hex');
-    const seconds=await this.storage.take(key,limit*multiplier,window,local);
+    const seconds=await this.metrics.time('rate_limit_duration',()=>this.storage.take(key,limit*multiplier,window,local));
     if (seconds===null) throw new RateLimitException(operation,1,true);
     if (seconds>0) throw new RateLimitException(operation,seconds);
   }

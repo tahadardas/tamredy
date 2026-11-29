@@ -46,7 +46,6 @@ export class AuthenticatedRateLimitGuard implements CanActivate {
     const res=context.switchToHttp().getResponse<HttpResponse>();
     const operation=operationFor(req);
     const ip=req.ip ?? req.socket.remoteAddress ?? 'unknown';
-    const started=performance.now();
     try {
       if (operation.startsWith('AUTH_')) {
         await this.policy.enforce(operation,ip,'ip',4);
@@ -78,6 +77,6 @@ export class AuthenticatedRateLimitGuard implements CanActivate {
     } catch(error) {
       if (error instanceof RateLimitException) res.setHeader('Retry-After',String(error.retryAfter));
       throw error;
-    } finally { this.metrics.observe('rate_limit_duration',performance.now()-started); }
+    }
   }
 }

@@ -190,7 +190,6 @@ async function executeCancellation(
   await client.query(`UPDATE care_requests SET marketplace_status='CANCELLED',
     closed_at=coalesce(closed_at,$2),close_reason=coalesce(close_reason,'CANCELLED') WHERE id=$1`,
   [requestId, snapshot.cancelled_at]);
-  await client.query('DELETE FROM dispatch_jobs WHERE request_id=$1', [requestId]);
   await client.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
     VALUES($1,$2,'request.cancelled')`, [requestId,userId]);
   await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)

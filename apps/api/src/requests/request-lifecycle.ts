@@ -75,6 +75,7 @@ export interface TransitionRequestInput {
   actorUserId?: string | null;
   reason: string;
   metadata?: Record<string, unknown>;
+  assignmentWindow?: { start?: Date; end?: Date };
 }
 
 /**
@@ -88,25 +89,25 @@ export async function transitionRequest(
 ): Promise<number> {
   assertRequestTransition(input.fromStatus, input.toStatus, input.actor);
 
-  await client.query(
-    `SELECT set_config('app.request_actor_kind', $1, true),
-            set_config('app.request_actor_user_id', $2, true),
-            set_config('app.request_transition_reason', $3, true),
-            set_config('app.request_transition_metadata', $4, true)`,
-    [
-      input.actor,
-      input.actorUserId ?? '',
-      input.reason,
-      JSON.stringify(input.metadata ?? {}),
-    ],
-  );
-
+  const assigned=input.toStatus==='ASSIGNED' && input.assignmentWindow!==undefined;
   const updated = await client.query<{ version: number }>(
-    `UPDATE care_requests
+    `WITH prepared AS MATERIALIZED (
+       SELECT set_config('app.request_actor_kind',$5,true) AS actor_kind,
+              set_config('app.request_actor_user_id',$6,true),
+              set_config('app.request_transition_reason',$7,true),
+              set_config('app.request_transition_metadata',$8,true)
+     )
+     UPDATE care_requests
      SET status=$2, version=version+1, updated_at=statement_timestamp()
-     WHERE id=$1 AND status=$3 AND version=$4
+       ${assigned ? `,marketplace_status='ASSIGNED',scheduled_start_at=coalesce($9,scheduled_start_at),
+         scheduled_end_at=coalesce($10,scheduled_end_at),closed_at=coalesce(closed_at,statement_timestamp()),
+         close_reason=coalesce(close_reason,'ASSIGNED')` : ''}
+     FROM prepared
+     WHERE id=$1 AND status=$3 AND version=$4 AND prepared.actor_kind=$5
      RETURNING version`,
-    [input.requestId, input.toStatus, input.fromStatus, input.currentVersion],
+    [input.requestId,input.toStatus,input.fromStatus,input.currentVersion,input.actor,input.actorUserId??'',
+      input.reason,JSON.stringify(input.metadata??{}),...(assigned
+        ? [input.assignmentWindow?.start?.toISOString()??null,input.assignmentWindow?.end?.toISOString()??null] : [])],
   );
   const result=updated.rows[0];
   if (!result) conflict('REQUEST_VERSION_CONFLICT');

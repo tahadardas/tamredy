@@ -72,15 +72,14 @@ export class DispatchService {
 
   async accept(userId: string, offerId: string) {
     return this.metrics.time('assignment_transaction_duration',()=>this.db.transaction(async c => {
-      const lookup = await c.query(`SELECT o.request_id,o.nurse_id FROM request_offers o
-        JOIN nurses n ON n.id=o.nurse_id WHERE o.id=$1 AND n.user_id=$2`,[offerId,userId]);
-      if(!lookup.rowCount) missing();
-      const {request_id:requestId,nurse_id:nurseId}=lookup.rows[0];
-      // The order of locks is consistent for every mutation: request, nurse, offer.
-      const rr=await this.metrics.time('request_lock_wait',()=>c.query(`SELECT r.*,
+      // Lock the request reached through an offer owned by this nurse.
+      const rr=await this.metrics.time('request_lock_wait',()=>c.query(`SELECT r.*,o.nurse_id AS offer_nurse_id,
         (SELECT sum(expected_minutes)::int FROM care_request_items WHERE request_id=r.id) AS expected_minutes
-        FROM care_requests r WHERE r.id=$1 FOR UPDATE OF r`,[requestId]));
+        FROM request_offers o JOIN care_requests r ON r.id=o.request_id JOIN nurses n ON n.id=o.nurse_id
+        WHERE o.id=$1 AND n.user_id=$2 FOR UPDATE OF r`,[offerId,userId]));
       const request=rr.rows[0];
+      if (!request) missing();
+      const {id:requestId,offer_nurse_id:nurseId}=request;
       const nightPolicy = process.env.GUARDIAN_NIGHT_POLICY_ENABLED === 'true';
       const companion = nightPolicy ? (await c.query(`WITH review AS (
         SELECT decision,effective_until FROM safety_visit_reviews WHERE request_id=$1
@@ -130,21 +129,17 @@ export class DispatchService {
       const assignmentId=assigned.assignmentId;
       if (companion) await c.query(`INSERT INTO safety_companion_reservations(assignment_id,companion_id)
         VALUES($1,$2)`, [assignmentId,companion]);
-      await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
-        VALUES($1,$2,'request.assigned',$3::jsonb)`,[requestId,userId,JSON.stringify({assignmentId,nurseId})]);
-      await this.metrics.time('outbox_insert_duration',()=>c.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
-        VALUES('request.assigned',$1,$2::jsonb)`,[
-        requestId,
+      await this.metrics.time('outbox_insert_duration',()=>c.query(`
+        WITH recorded AS (
+          INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
+          VALUES($1,$2,'request.assigned',$3::jsonb)
+        )
+        INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES('request.assigned',$1,$4::jsonb)`,[
+        requestId,userId,JSON.stringify({assignmentId,nurseId}),
         JSON.stringify(buildNotificationPayload({
-          eventType: 'request.assigned',
-          recipientUserId: request.requester_user_id,
-          recipientRole: 'PATIENT',
-          targetApp: 'PATIENT_APP',
-          requestId,
-          assignmentId,
-          offerId,
-          entityVersion: Number(request.version) + 1,
-          extra: { nurseId },
+          eventType:'request.assigned',recipientUserId:request.requester_user_id,recipientRole:'PATIENT',
+          targetApp:'PATIENT_APP',requestId,assignmentId,offerId,entityVersion:Number(request.version)+1,
+          extra:{nurseId},
         })),
       ]));
       return {assignmentId,requestId,status:'ASSIGNED',replayed:false,commissionEstimate:assigned.commissionEstimate};

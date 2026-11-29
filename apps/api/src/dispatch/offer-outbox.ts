@@ -4,7 +4,9 @@ export async function closeOpenOffers(
   client: PoolClient, requestId: string, reason: 'ASSIGNED' | 'CANCELLED', winnerId?: string,
 ): Promise<void> {
   await client.query(`
-    WITH closed AS (
+    WITH stopped AS (
+      DELETE FROM dispatch_jobs WHERE request_id=$1
+    ), closed AS (
       UPDATE request_offers SET status=CASE WHEN id=$3::uuid THEN 'ACCEPTED' ELSE 'CLOSED' END
       WHERE request_id=$1 AND status='OPEN'
       RETURNING id,nurse_id,status
