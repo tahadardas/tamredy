@@ -170,7 +170,7 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
         await this.sendToUser(result.tracking.patientUserId,'tracking.updated',{
           requestId:result.tracking.requestId,assignmentId:result.tracking.assignmentId,
           latitude:dto.latitude,longitude:dto.longitude,accuracyMeters:dto.accuracyMeters,
-          capturedAt:dto.capturedAt,sequenceNumber:dto.sequenceNumber,
+          capturedAt:dto.capturedAt,receivedAt:result.receivedAt,sessionId:dto.sessionId,sequenceNumber:dto.sequenceNumber,
           recipientRole:'PATIENT',targetApp:'PATIENT_APP',
         });
       }

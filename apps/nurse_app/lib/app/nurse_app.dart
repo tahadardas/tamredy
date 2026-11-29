@@ -81,6 +81,20 @@ class _TamreedyNurseAppState extends State<TamreedyNurseApp> {
                         builder: (context, _) {
                           final emergencySos = guardianEnabled && _session.guardian.sosUnconfirmed;
                           final offer = _session.offers.activeOffer;
+                          final refreshError = _session.offers.refreshError;
+                          if (offer == null && !emergencySos && refreshError != null) {
+                            return Positioned(
+                              left: 16, right: 16, bottom: 84,
+                              child: Material(
+                                color: Theme.of(context).colorScheme.errorContainer,
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Text(refreshError, textAlign: TextAlign.center),
+                                ),
+                              ),
+                            );
+                          }
                           if (offer == null || emergencySos) {
                             return const SizedBox.shrink();
                           }

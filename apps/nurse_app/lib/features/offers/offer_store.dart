@@ -34,6 +34,7 @@ class OfferStore extends ChangeNotifier {
     final now = DateTime.now();
     _closedOfferIds.removeWhere((_, expires) => !expires.isAfter(now));
     _closedOfferIds[id] = now.add(const Duration(minutes: 20));
+    if (_closedOfferIds.length > 2048) _closedOfferIds.remove(_closedOfferIds.keys.first);
   }
 
   Duration serverOffset = Duration.zero;
@@ -180,10 +181,19 @@ class OfferStore extends ChangeNotifier {
       rawByOfferId[parsed.offerId] = raw;
     }
 
+    if (complete) {
+      for (final previous in _offerQueue) {
+        if (!validIds.contains(previous.offerId) && previous.offerId != _actingOfferId) {
+          _closed(previous.offerId);
+          OfferAlarm.cancelOffer(previous.offerId);
+        }
+      }
+    }
     // BUG-032: Remove all offers no longer open on server immediately (never leave stale offers open)
     if (complete && activeOffer != null &&
         !validIds.contains(activeOffer!.offerId) &&
         _actingOfferId != activeOffer!.offerId) {
+      _closed(activeOffer!.offerId);
       OfferAlarm.cancelOffer(activeOffer!.offerId);
       activeOffer = null;
       commitmentWarning = null;

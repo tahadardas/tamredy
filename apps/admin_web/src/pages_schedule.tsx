@@ -6,7 +6,8 @@ import {Modal, useBusy} from './widgets';
 import {RequestVisitRecord} from './request_visit_record';
 
 type Visit = {
-  id: string; status: string; appointment_at: string; address_text: string;
+  id: string; status: string; version: number; canArchive: boolean; appointment_at: string; address_text: string;
+  assignmentStatus: 'RESERVED' | 'ACTIVE' | null;
   beneficiary_name: string; service_title: string; assigned_nurse: string | null;
   arrived_nurse: string | null; arrived_at: string | null;
 };
@@ -22,7 +23,7 @@ const planStatuses: Record<string,string> = {ACTIVE:'نشطة',PAUSED:'متوق�
 const visitStatuses: Record<string,string> = {
   SCHEDULED:'مجدولة',EXPIRED:'انتهت المهلة',AWAITING_RECOVERY_CHOICE:'بانتظار قرار المريض',OPEN_FOR_PROPOSALS:'مفتوحة للعروض',
 };
-const removable = ['SCHEDULED','COMPLETED','CANCELLED','UNFULFILLED','EXPIRED','ESCALATED'];
+const cancellable = ['SCHEDULED','OFFERING','ASSIGNED','OPEN_FOR_PROPOSALS','AWAITING_RECOVERY_CHOICE'];
 
 export function AppointmentsSchedule({live}: {live: Live}) {
   const [tab, setTab] = useState<'visits' | 'removed' | 'care-plans'>('visits');
@@ -33,6 +34,8 @@ export function AppointmentsSchedule({live}: {live: Live}) {
   const [error, setError] = useState('');
   const [details, setDetails] = useState<Visit>();
   const [removing, setRemoving] = useState<Visit>();
+  const [cancellation, setCancellation] = useState<{visit: Visit; key: string}>();
+  const [reason, setReason] = useState('');
   const {busy, err, run, setErr} = useBusy();
 
   useEffect(() => {
@@ -63,11 +66,14 @@ export function AppointmentsSchedule({live}: {live: Live}) {
     {!!visits?.items.length && <Table head={['المستفيد','الخدمة','موعد الزيارة بتوقيت دمشق','العنوان','الحالة','الممرض المكلّف حاليًا','الوصول المسجّل','الإجراءات']}
       rows={visits.items.map(v => [
         v.beneficiary_name, v.service_title, date(v.appointment_at), v.address_text,
-        visitStatuses[v.status] ?? statusConfig[v.status]?.label ?? v.status, v.assigned_nurse ?? '—',
+        visitStatuses[v.status] ?? statusConfig[v.status]?.label ?? v.status, v.assigned_nurse ? `${v.assigned_nurse} · ${v.assignmentStatus==='RESERVED' ? 'حجز مستقبلي' : 'إسناد نشط'}` : '—',
         v.arrived_at ? `${v.arrived_nurse ?? 'الاسم غير مسجل'} · ${date(v.arrived_at)}` : 'لم يُسجّل وصول',
         <span className="acts" key={v.id}>
           <button className="pill" onClick={() => setDetails(v)}>تتبّع الزيارة</button>
-          {tab === 'visits' && removable.includes(v.status) && <button className="pill danger" onClick={() => {setErr('');setRemoving(v);}}>{v.status === 'SCHEDULED' ? 'إلغاء وأرشفة' : 'أرشفة'}</button>}
+          {tab === 'visits' && cancellable.includes(v.status) && <button className="pill danger" onClick={() => {
+            setErr('');setReason('');setCancellation({visit:v,key:crypto.randomUUID()});
+          }}>إلغاء الموعد</button>}
+          {tab === 'visits' && v.canArchive && <button className="pill" onClick={() => {setErr('');setRemoving(v);}}>أرشفة</button>}
         </span>,
       ])}/>}
     {!!plans?.items.length && <Table head={['المستفيد','الخدمة','التكرار','الزيارات المكتملة','الزيارة القادمة','الحالة']}
@@ -81,8 +87,18 @@ export function AppointmentsSchedule({live}: {live: Live}) {
     {details && <Modal title={`تتبّع زيارة ${details.beneficiary_name}`} onClose={() => setDetails(undefined)}>
       <RequestVisitRecord id={details.id}/>
     </Modal>}
+    {cancellation && <Modal title={`إلغاء موعد ${cancellation.visit.beneficiary_name}`} onClose={() => {if (!busy) setCancellation(undefined);}}>
+      <label>سبب الإلغاء<textarea value={reason} maxLength={500} disabled={busy} onChange={e => setReason(e.target.value)}/></label>
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="pill danger" disabled={busy||!reason.trim()} onClick={() => void run(async () => {
+        await sendJson('POST',`/v1/admin/schedule/visits/${cancellation.visit.id}/cancel`,
+          {reason:reason.trim(),expectedVersion:cancellation.visit.version},{'Idempotency-Key':cancellation.key});
+        setCancellation(undefined);
+        refresh(n => n+1);
+      })}>تأكيد الإلغاء</button>
+    </Modal>}
     {removing && <Modal title={`أرشفة زيارة ${removing.beneficiary_name}`} onClose={() => {if (!busy) setRemoving(undefined);}}>
-      <p>{removing.status === 'SCHEDULED' ? 'سيُلغى الموعد ويُخطر المريض.' : 'ستنتقل الزيارة إلى قائمة المؤرشفة.'} يبقى سجل الزيارة محفوظًا للمراجعة.</p>
+      <p>ستنتقل الزيارة إلى قائمة المؤرشفة، ويبقى سجلها محفوظًا للمراجعة.</p>
       {err && <p className="err" role="alert">{err}</p>}
       <button className="pill danger" disabled={busy} onClick={() => void run(async () => {
         await sendJson('DELETE', `/v1/admin/schedule/visits/${removing.id}`);

@@ -26,10 +26,12 @@ export class NursesService {
       const n=r.rows[0];
       if(!n) missing();
       if(dto.availability==='AVAILABLE') {
+        const account=await c.query('SELECT closure_requested_at FROM users WHERE id=$1',[userId]);
+        if(account.rows[0]?.closure_requested_at) conflict('ACCOUNT_CLOSURE_PENDING');
         if(!n.verified) conflict('NURSE_NOT_VERIFIED');
         const finance=await this.finance.accountStatus(c,n.id,CASH_CURRENCY_CODE);
         if(!finance.configured) conflict('FINANCIAL_SETUP_REQUIRED');
-        if(finance.blocked) conflict('SETTLEMENT_REQUIRED');
+        if(finance.blocked) conflict(finance.reasonCodes.includes('LEGACY_RECONCILIATION_REQUIRED') ? 'LEGACY_RECONCILIATION_REQUIRED' : 'SETTLEMENT_REQUIRED');
         const valid=await c.query(`SELECT 1 FROM nurse_credentials WHERE nurse_id=$1 AND approved=true AND expires_at>now()`,[n.id]);
         if(!valid.rowCount) conflict('LICENSE_NOT_VERIFIED');
       }
@@ -51,6 +53,8 @@ export class NursesService {
         longitude: dto.longitude,
         accuracyMeters: dto.accuracyMeters,
         capturedAt: dto.capturedAt,
+        receivedAt: result.receivedAt,
+        sessionId: dto.sessionId,
         sequenceNumber: dto.sequenceNumber,
         recipientRole: 'PATIENT',
         targetApp: 'PATIENT_APP',

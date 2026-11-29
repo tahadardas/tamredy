@@ -35,6 +35,9 @@ export interface TrackingEventEnvelope extends PrivateEventEnvelope {
   latitude: number;
   longitude: number;
   capturedAt: string;
+  receivedAt: string;
+  sessionId: string;
+  accuracyMeters: number;
 }
 
 export function validHighFrequencyEvent(e: PrivateEventEnvelope): boolean {
@@ -48,5 +51,8 @@ export function validHighFrequencyEvent(e: PrivateEventEnvelope): boolean {
   return typeof e.requestId === 'string' && typeof e.assignmentId === 'string' &&
     typeof e.latitude === 'number' && Number.isFinite(e.latitude) && Math.abs(e.latitude) <= 90 &&
     typeof e.longitude === 'number' && Number.isFinite(e.longitude) && Math.abs(e.longitude) <= 180 &&
-    typeof e.capturedAt === 'string' && Number.isFinite(Date.parse(e.capturedAt));
+    typeof e.capturedAt === 'string' && Number.isFinite(Date.parse(e.capturedAt)) &&
+    typeof e.receivedAt === 'string' && Number.isFinite(Date.parse(e.receivedAt)) &&
+    typeof e.sessionId === 'string' && e.sessionId.length>0 &&
+    typeof e.accuracyMeters === 'number' && Number.isFinite(e.accuracyMeters) && e.accuracyMeters>=0;
 }

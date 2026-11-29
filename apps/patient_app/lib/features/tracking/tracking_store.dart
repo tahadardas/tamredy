@@ -95,15 +95,18 @@ class TrackingStore extends ChangeNotifier {
       final lat = double.tryParse('${ev.payload['latitude'] ?? ''}');
       final lng = double.tryParse('${ev.payload['longitude'] ?? ''}');
       final capturedAt = DateTime.tryParse('${ev.payload['capturedAt'] ?? ''}');
-      if (status != 'EN_ROUTE' || lat == null || lng == null || capturedAt == null) return;
-      if (DateTime.now().difference(capturedAt.toLocal()) > const Duration(seconds: 120)) {
-        return;
-      }
+      final receivedAt = DateTime.tryParse('${ev.payload['receivedAt'] ?? ''}');
+      final accuracy = double.tryParse('${ev.payload['accuracyMeters'] ?? ''}');
+      if (status != 'EN_ROUTE' || lat == null || lng == null || capturedAt == null ||
+          receivedAt == null || accuracy == null || !accuracy.isFinite || accuracy < 0 ||
+          incomingSessionId == null || incomingSessionId.isEmpty) return;
+      final now = DateTime.now();
+      bool fresh(DateTime time) => !time.isBefore(now.subtract(const Duration(seconds: 120))) &&
+          !time.isAfter(now.add(const Duration(seconds: 30)));
+      if (!fresh(capturedAt) || !fresh(receivedAt)) return;
       // BUG-037: interpret sequence numbers strictly within the same location session;
       // when session switches, accept newer timestamps cleanly instead of rejecting seq=1.
-      if (incomingSessionId != null &&
-          incomingSessionId.isNotEmpty &&
-          incomingSessionId != _locationSessionId) {
+      if (incomingSessionId != _locationSessionId) {
         if (_lastLocationCapturedAt != null && capturedAt.isBefore(_lastLocationCapturedAt!)) {
           return;
         }
