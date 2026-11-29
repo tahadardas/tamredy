@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../alarm.dart';
@@ -22,7 +23,19 @@ class OfferStore extends ChangeNotifier {
 
   TypedNurseOffer? activeOffer;
   final List<TypedNurseOffer> _offerQueue = [];
-  final Set<String> _closedOfferIds = {};
+  final Map<String, DateTime> _closedOfferIds = {};
+  Future<void>? _offersInFlight;
+  CancelToken? _offersCancel;
+  int _offerFetchGeneration = 0;
+  bool _offersDirty = false;
+  String? refreshError;
+
+  void _closed(String id) {
+    final now = DateTime.now();
+    _closedOfferIds.removeWhere((_, expires) => !expires.isAfter(now));
+    _closedOfferIds[id] = now.add(const Duration(minutes: 20));
+  }
+
   Duration serverOffset = Duration.zero;
   Map<String, dynamic>? commitmentWarning;
   String? acceptedEstimate;
@@ -36,6 +49,11 @@ class OfferStore extends ChangeNotifier {
 
   void resetForSessionChange() {
     _sessionGen++;
+    _offerFetchGeneration++;
+    _offersCancel?.cancel('session changed');
+    _offersInFlight = null;
+    _offersDirty = false;
+    refreshError = null;
     _expiryTimer?.cancel();
     _expiryTimer = null;
     for (final o in _offerQueue) {
@@ -58,12 +76,13 @@ class OfferStore extends ChangeNotifier {
 
   void _onEvent(RealtimeEvent ev) {
     if (ev.type == 'offer.created') {
-      fetchOpenOffers();
+      _offersDirty = true;
+      unawaited(fetchOpenOffers());
       return;
     }
     final offerId = ev.payload['offerId']?.toString() ?? ev.payload['offer_id']?.toString();
     if (offerId != null && offerId.isNotEmpty) {
-      _closedOfferIds.add(offerId);
+      _closed(offerId);
       OfferAlarm.cancelOffer(offerId);
       _offerQueue.removeWhere((o) => o.offerId == offerId);
       if (activeOffer?.offerId == offerId && _actingOfferId != offerId) {
@@ -72,21 +91,56 @@ class OfferStore extends ChangeNotifier {
     }
   }
 
-  Future<void> fetchOpenOffers() async {
-    if (kDemoMode) return;
-    final gen = _sessionGen;
-    try {
-      final raw = await api.getList('/v1/nurse/me/offers');
-      if (gen != _sessionGen) return;
-      ingestRawOffers(raw);
-    } catch (_) {}
+  Future<void> fetchOpenOffers() {
+    if (kDemoMode) return Future.value();
+    if (_offersInFlight case final pending?) return pending;
+    final token = CancelToken();
+    _offersCancel = token;
+    final generation = ++_offerFetchGeneration;
+    late final Future<void> tracked;
+    tracked = _loadOffers(_sessionGen, generation, token).whenComplete(() {
+      if (identical(_offersInFlight, tracked)) _offersInFlight = null;
+    });
+    _offersInFlight = tracked;
+    return tracked;
+  }
+
+  Future<void> _loadOffers(int session, int generation, CancelToken token) async {
+    bool current() => session == _sessionGen && generation == _offerFetchGeneration && !token.isCancelled;
+    do {
+      _offersDirty = false;
+      try {
+        String? cursor;
+        var pages = 0;
+        final items = <dynamic>[];
+        var complete = false;
+        do {
+          final page = await api.getMap('/v1/nurse/me/offers/snapshot'
+              '${cursor == null ? '' : '?after=$cursor'}', cancelToken: token);
+          if (!current()) return;
+          if (page['items'] is! List) throw const FormatException('Invalid offer page');
+          items.addAll(page['items'] as List);
+          complete = pages == 0 && page['complete'] == true;
+          cursor = page['nextCursor']?.toString();
+          pages++;
+        } while (cursor != null && pages < 100);
+        if (!current()) return;
+        refreshError = null;
+        ingestRawOffers(items, complete: complete && !_offersDirty);
+      } catch (failure) {
+        if (!current()) return;
+        refreshError = explainError(failure, fallback: 'تعذّر تحديث العروض؛ العروض المعروضة قديمة.');
+        notifyListeners();
+        return;
+      }
+    } while (_offersDirty && current());
   }
 
   void _advanceQueue() {
     _expiryTimer?.cancel();
     while (_offerQueue.isNotEmpty) {
       final candidate = _offerQueue.first;
-      if (_closedOfferIds.contains(candidate.offerId) ||
+      if (_closedOfferIds.containsKey(candidate.offerId) ||
           candidate.remainingFrom(DateTime.now(), serverOffset) <= Duration.zero) {
         _offerQueue.removeAt(0);
         continue;
@@ -101,8 +155,9 @@ class OfferStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void ingestRawOffers(List<dynamic> rawOffers) {
+  void ingestRawOffers(List<dynamic> rawOffers, {bool complete = false}) {
     final now = DateTime.now();
+    _closedOfferIds.removeWhere((_, expires) => !expires.isAfter(now));
     final validIncoming = <TypedNurseOffer>[];
     final validIds = <String>{};
     final rawByOfferId = <String, Map<String, dynamic>>{};
@@ -111,11 +166,11 @@ class OfferStore extends ChangeNotifier {
       if (entry is! Map) continue;
       final raw = Map<String, dynamic>.from(entry);
       final parsed = TypedNurseOffer.fromJson(raw);
-      if (parsed.offerId.isEmpty || parsed.requestId.isEmpty || _closedOfferIds.contains(parsed.offerId)) continue;
+      if (parsed.offerId.isEmpty || parsed.requestId.isEmpty || _closedOfferIds.containsKey(parsed.offerId)) continue;
       final offset = parsed.serverNow.difference(now);
       final remaining = parsed.remainingFrom(now, offset);
       if (!kDemoMode && remaining <= Duration.zero) {
-        _closedOfferIds.add(parsed.offerId);
+        _closed(parsed.offerId);
         OfferAlarm.cancelOffer(parsed.offerId);
         continue;
       }
@@ -126,7 +181,7 @@ class OfferStore extends ChangeNotifier {
     }
 
     // BUG-032: Remove all offers no longer open on server immediately (never leave stale offers open)
-    if (activeOffer != null &&
+    if (complete && activeOffer != null &&
         !validIds.contains(activeOffer!.offerId) &&
         _actingOfferId != activeOffer!.offerId) {
       OfferAlarm.cancelOffer(activeOffer!.offerId);
@@ -135,17 +190,20 @@ class OfferStore extends ChangeNotifier {
       _expiryTimer?.cancel();
     }
 
+    if (!complete) {
+      for (final previous in _offerQueue) {
+        if (!validIds.contains(previous.offerId) && !_closedOfferIds.containsKey(previous.offerId) &&
+            previous.remainingFrom(now,serverOffset)>Duration.zero) validIncoming.add(previous);
+      }
+      validIncoming.sort((left,right) => left.expiresAt.compareTo(right.expiresAt));
+    }
     _offerQueue
       ..clear()
       ..addAll(validIncoming);
 
     if (validIncoming.isEmpty) {
-      if (_actingOfferId == null) {
-        activeOffer = null;
-        commitmentWarning = null;
-        _expiryTimer?.cancel();
-        notifyListeners();
-      }
+      if (complete && _actingOfferId == null) clearOffer();
+      notifyListeners();
       return;
     }
 
@@ -260,7 +318,7 @@ class OfferStore extends ChangeNotifier {
     try {
       if (kDemoMode) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
-        _closedOfferIds.add(offer.offerId);
+        _closed(offer.offerId);
         _offerQueue.removeWhere((o) => o.offerId == offer.offerId);
         activeOffer = null;
         _expiryTimer?.cancel();
@@ -279,7 +337,7 @@ class OfferStore extends ChangeNotifier {
       if (assignmentId.isEmpty) {
         throw StateError('MISSING_ASSIGNMENT_ID');
       }
-      _closedOfferIds.add(offer.offerId);
+      _closed(offer.offerId);
       _offerQueue.removeWhere((o) => o.offerId == offer.offerId);
       activeOffer = null;
       _expiryTimer?.cancel();
@@ -291,11 +349,14 @@ class OfferStore extends ChangeNotifier {
         e,
         fallback: 'انتهت صلاحية العرض أو تم قبوله من ممرض آخر.',
       );
-      _closedOfferIds.add(offer.offerId);
-      _offerQueue.removeWhere((o) => o.offerId == offer.offerId);
-      activeOffer = null;
-      _expiryTimer?.cancel();
-      await fetchOpenOffers();
+      final code = mapApiFailure(e).code;
+      if (const {'OFFER_EXPIRED','REQUEST_ALREADY_ASSIGNED_OR_CLOSED','ASSIGNMENT_INACTIVE'}.contains(code)) {
+        _closed(offer.offerId);
+        _offerQueue.removeWhere((candidate) => candidate.offerId == offer.offerId);
+        activeOffer = null;
+        _expiryTimer?.cancel();
+      }
+      unawaited(fetchOpenOffers());
       return false;
     } finally {
       if (generation == _sessionGen) {
@@ -310,6 +371,7 @@ class OfferStore extends ChangeNotifier {
     final offer = activeOffer;
     if (offer == null || acting) return false;
     OfferAlarm.cancelAll();
+    final generation = _sessionGen;
     acting = true;
     _actingOfferId = offer.offerId;
     error = null;
@@ -318,13 +380,15 @@ class OfferStore extends ChangeNotifier {
       if (!kDemoMode && offer.offerId != 'demo-offer-1') {
         await api.post('/v1/nurse/offers/${offer.offerId}/decline', {});
       }
-      _closedOfferIds.add(offer.offerId);
+      if (generation != _sessionGen) return false;
+      _closed(offer.offerId);
       _offerQueue.removeWhere((o) => o.offerId == offer.offerId);
       _actingOfferId = null;
       acting = false;
       _advanceQueue();
       return true;
     } catch (e) {
+      if (generation != _sessionGen) return false;
       error = explainError(e, fallback: 'تعذر رفض العرض؛ تحقق من الاتصال.');
       _actingOfferId = null;
       acting = false;
@@ -342,6 +406,8 @@ class OfferStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionGen++;
+    _offersCancel?.cancel('disposed');
     _expiryTimer?.cancel();
     _sub.cancel();
     super.dispose();

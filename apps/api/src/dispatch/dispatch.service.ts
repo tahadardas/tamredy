@@ -25,7 +25,7 @@ export class DispatchService {
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
   ) {}
 
-  async offersForUser(userId: string) {
+  async offersForUser(userId: string, after: string|null=null, limit=20) {
     const results = await this.db.query(`SELECT o.id,o.request_id,o.expires_at,o.wave_no,statement_timestamp() AS server_now,
       n.user_id AS "recipientUserId",
       s.title_ar,s.code AS service_code,coalesce(items.minutes,s.expected_minutes) AS expected_minutes,
@@ -53,9 +53,17 @@ export class DispatchService {
       ) items ON true
       LEFT JOIN nurse_locations nl ON nl.nurse_id=n.id
       WHERE n.user_id=$1 AND o.status='OPEN' AND o.expires_at>now() AND cr.status='OFFERING'
-      ORDER BY o.expires_at LIMIT 20`,[userId]);
+        AND ($2::uuid IS NULL OR (o.expires_at,o.id)>(SELECT previous.expires_at,previous.id
+          FROM request_offers previous WHERE previous.id=$2 AND previous.nurse_id=n.id))
+      ORDER BY o.expires_at,o.id LIMIT $3`,[userId,after,limit]);
     // Privacy: no exact patient coordinate, full address or phone before assignment.
     return results.rows;
+  }
+
+  async offerPage(userId:string,after:string|null) {
+    const rows=await this.offersForUser(userId,after,21);
+    const items=rows.slice(0,20);
+    return {items,complete:after===null && rows.length<=20,nextCursor:rows.length>20?items.at(-1)?.id:null};
   }
 
   async accept(userId: string, offerId: string) {

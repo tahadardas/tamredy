@@ -5,7 +5,7 @@ import '../../availability_manager.dart';
 
 class AvailabilityStore extends ChangeNotifier {
   final TamreedyApi api;
-  final Future<void> Function(List<dynamic> offers) onOffersReceived;
+  final Future<void> Function() refreshOffers;
 
   late final AvailabilityManager manager;
 
@@ -14,9 +14,9 @@ class AvailabilityStore extends ChangeNotifier {
 
   AvailabilityStore({
     required this.api,
-    required this.onOffersReceived,
+    required this.refreshOffers,
   }) {
-    manager = AvailabilityManager(api: api, onOffersReceived: onOffersReceived);
+    manager = AvailabilityManager(api: api, refreshOffers: refreshOffers);
     manager.addListener(notifyListeners);
   }
 

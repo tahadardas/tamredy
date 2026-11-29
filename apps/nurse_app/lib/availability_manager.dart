@@ -122,7 +122,7 @@ extension NurseReadinessStateX on NurseReadinessState {
 /// Dedicated, single-authority manager for nurse availability, telemetry, heartbeat, GPS, and server readiness sync.
 class AvailabilityManager extends ChangeNotifier {
   final TamreedyApi api;
-  final Future<void> Function(List<dynamic> offers) onOffersReceived;
+  final Future<void> Function() refreshOffers;
   late final LiveLocationChannel _locationChannel = LiveLocationChannel(api);
 
   bool _intentAvailable = false;
@@ -153,7 +153,7 @@ class AvailabilityManager extends ChangeNotifier {
 
   AvailabilityManager({
     required this.api,
-    required this.onOffersReceived,
+    required this.refreshOffers,
   });
 
   /// Updates whether nurse is currently assigned to an active visit.
@@ -239,11 +239,7 @@ class AvailabilityManager extends ChangeNotifier {
     if (kDemoMode || _offersBusy || !_intentAvailable || _hasActiveAssignment) return;
     _offersBusy = true;
     try {
-      final list = await api.getList('/v1/nurse/me/offers');
-      if (list.isNotEmpty) {
-        await onOffersReceived(list);
-      }
-    } catch (_) {
+      await refreshOffers();
     } finally {
       _offersBusy = false;
     }

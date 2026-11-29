@@ -70,7 +70,7 @@ class NurseSessionCoordinator extends ChangeNotifier {
 
     availability = AvailabilityStore(
       api: api,
-      onOffersReceived: (raw) async => offers.ingestRawOffers(raw),
+      refreshOffers: () => offers.fetchOpenOffers(),
     );
     visit = VisitStore(
       api: api,

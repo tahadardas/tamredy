@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
 import { AuthGuard, AuthRequest, requireRole } from '../auth/auth.guard.js';
 import { AvailabilityDto } from '../common/dto.js';
 import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
@@ -30,6 +30,10 @@ export class NursesController {
   @Post('me/heartbeat') heartbeat(@Request() r:AuthRequest){requireRole(r.user!,'NURSE');return this.nurses.heartbeat(r.user!.id);}
   @Get('me/history') history(@Request() r:AuthRequest,@Query('limit') limit?:string,@Query('cursor') cursor?:string){requireRole(r.user!,'NURSE');return this.nurses.history(r.user!.id,validatedPage(limit,cursor,`nurse:${r.user!.id}`));}
   @Get('me/offers') offers(@Request() r:AuthRequest){requireRole(r.user!,'NURSE');return this.dispatch.offersForUser(r.user!.id);}
+  @Get('me/offers/snapshot') offerPage(@Request() r:AuthRequest,@Query('after',new ParseUUIDPipe({optional:true})) after?:string) {
+    requireRole(r.user!,'NURSE');
+    return this.dispatch.offerPage(r.user!.id,after??null);
+  }
   @Post('offers/:offerId/accept') accept(@Request() r:AuthRequest,@Param('offerId') id:string){requireRole(r.user!,'NURSE');return this.dispatch.accept(r.user!.id,id);}
   @Post('offers/:offerId/decline') decline(@Request() r:AuthRequest,@Param('offerId') id:string){requireRole(r.user!,'NURSE');return this.dispatch.decline(r.user!.id,id);}
   @Get('assignments/:id') details(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.nurses.assignmentDetails(r.user!.id,id);}
