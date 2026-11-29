@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Injectable, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 
@@ -104,8 +105,10 @@ export class CarePlansService {
     }
 
     return this.db.transaction(async client => {
-      const owner = await client.query("SELECT id FROM users WHERE id=$1 AND status='ACTIVE' FOR SHARE", [patientUserId]);
-      if (!owner.rowCount) throw new ForbiddenException({ code: 'ACCOUNT_INACTIVE' });
+      const owner = (await client.query("SELECT status,closure_requested_at FROM users WHERE id=$1 FOR SHARE",
+        [patientUserId])).rows[0];
+      if (owner?.status!=='ACTIVE') throw new ForbiddenException({ code: 'ACCOUNT_INACTIVE' });
+      if (owner.closure_requested_at) throw new ConflictException({ code: 'ACCOUNT_CLOSURE_PENDING' });
       const planRes = await client.query(
         `INSERT INTO care_plans(
            patient_user_id, beneficiary_id, primary_service_id, frequency_type,

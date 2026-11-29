@@ -32,7 +32,9 @@ export class RequestsService {
     if (!dto.nonEmergencyConfirmed) invalid('Emergency triage declaration is mandatory');
     const digest = createHash('sha256').update(JSON.stringify(dto)).digest('hex');
     return this.db.transaction(async client => {
-      if (!(await client.query("SELECT id FROM users WHERE id=$1 AND status='ACTIVE' FOR SHARE", [userId])).rowCount) forbidden();
+      const owner = (await client.query("SELECT status,closure_requested_at FROM users WHERE id=$1 FOR SHARE", [userId])).rows[0];
+      if (owner?.status!=='ACTIVE') forbidden();
+      if (owner.closure_requested_at) conflict('ACCOUNT_CLOSURE_PENDING');
       await client.query(`INSERT INTO request_create_keys(user_id,key,request_hash) VALUES($1,$2,$3)
         ON CONFLICT (user_id,key) DO NOTHING`, [userId,key,digest]);
       const k = await client.query('SELECT * FROM request_create_keys WHERE user_id=$1 AND key=$2 FOR UPDATE',[userId,key]);

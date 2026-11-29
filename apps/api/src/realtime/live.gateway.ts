@@ -49,6 +49,10 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
           void this.cache.invalidate('services:public');this.io?.emit('catalog.changed',{});return;
         }
         const users=[...(evt.payload.recipientUserIds??[]),...(evt.payload.recipientUserId?[evt.payload.recipientUserId]:[])];
+        if (evt.type==='account.session_revoked') {
+          for (const userId of new Set(users)) this.io?.in(`user:${userId}`).disconnectSockets(true);
+          return;
+        }
         const resolvedEventId = evt.payload.eventId ?? evt.eventId;
         // Never rely on a client-selected room or broadcast private patient data publicly.
         for (const userId of new Set(users)) {

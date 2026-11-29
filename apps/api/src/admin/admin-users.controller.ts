@@ -1,4 +1,4 @@
-import { lockAccountAdministration, removeAccount } from './account-removal.js';
+import { assertAccountCanSuspend, lockAccountAdministration, removeAccount, revokeAccountSessions } from './account-removal.js';
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { IsDateString, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { AuthGuard, AuthRequest, requireRole } from '../auth/auth.guard.js';
@@ -72,11 +72,12 @@ export class AdminUsersController {
     if (id === r.user!.id) conflict('CANNOT_CHANGE_OWN_STATUS');
     return this.db.transaction(async c => {
       await lockAccountAdministration(c,r.user!.id);
-      await c.query('SELECT id FROM nurses WHERE user_id=$1 FOR UPDATE', [id]);
+      const nurse=await c.query('SELECT id FROM nurses WHERE user_id=$1 FOR UPDATE', [id]);
+      if (dto.status === 'SUSPENDED') await assertAccountCanSuspend(c,id,nurse.rows[0]?.id);
       const u = await c.query(`UPDATE users SET status=$2 WHERE id=$1 AND status<>'DELETED' RETURNING id,status`, [id, dto.status]);
       if (!u.rowCount) missing();
       if (dto.status === 'SUSPENDED') {
-        await c.query('UPDATE refresh_tokens SET revoked_at=coalesce(revoked_at,now()) WHERE user_id=$1', [id]);
+        await revokeAccountSessions(c,id);
         await c.query(`UPDATE nurses SET work_status='SUSPENDED',availability_intent='OFFLINE' WHERE user_id=$1`, [id]);
       } else {
         await c.query(`UPDATE nurses SET work_status='OFFLINE',updated_at=now()

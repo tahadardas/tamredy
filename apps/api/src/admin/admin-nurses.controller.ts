@@ -1,6 +1,6 @@
 import { NurseFinancialAccountService } from '../nurses/nurse-financial-account.service.js';
 import { InitializeNurseFinancialAccountDto, ReconcileLegacyNurseAccountDto, UpdateNurseFinancialAccountDto } from '../nurses/nurse-financial-admin.dto.js';
-import { lockAccountAdministration, removeAccount } from './account-removal.js';
+import { assertAccountCanSuspend, lockAccountAdministration, removeAccount, revokeAccountSessions } from './account-removal.js';
 import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request, Res, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { IsArray, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -172,9 +172,10 @@ export class AdminNursesController {
       const n = (await c.query(`SELECT n.user_id FROM nurses n JOIN users u ON u.id=n.user_id
         WHERE n.id=$1 AND u.status<>'DELETED' FOR UPDATE OF n`, [id])).rows[0];
       if (!n) missing();
+      if (d.status === 'SUSPENDED') await assertAccountCanSuspend(c,n.user_id,id);
       await c.query('UPDATE users SET status=$2 WHERE id=$1', [n.user_id, d.status]);
       if (d.status === 'SUSPENDED') {
-        await c.query('UPDATE refresh_tokens SET revoked_at=coalesce(revoked_at,now()) WHERE user_id=$1', [n.user_id]);
+        await revokeAccountSessions(c,n.user_id);
         await c.query(`UPDATE nurses SET availability_intent='OFFLINE',work_status='SUSPENDED',updated_at=now() WHERE id=$1`, [id]);
       } else await c.query(`UPDATE nurses SET work_status='OFFLINE',updated_at=now() WHERE id=$1 AND work_status='SUSPENDED'`, [id]);
       await this.audit(c, r.user!.id, `nurse.${d.status.toLowerCase()}`, id);
@@ -199,8 +200,8 @@ export class AdminNursesController {
     return this.db.transaction(async c => {
       const nurse = (await c.query('SELECT user_id FROM nurses WHERE id=$1', [id])).rows[0];
       if (!nurse) missing();
-      await removeAccount(c,r.user!.id,nurse.user_id,['NURSE']);
-      return { id, deleted: true };
+      const result=await removeAccount(c,r.user!.id,nurse.user_id,['NURSE']);
+      return {...result,id};
     });
   }
 
