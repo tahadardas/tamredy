@@ -17,18 +17,20 @@ export async function loadCurrencyPositions(q: Q, nurseId: string) {
     coalesce(l.cash_held,0)::text AS cash_held,coalesce(l.nurse_payable,0)::text AS nurse_payable,
     coalesce(l.settled_from_nurse,0)::text AS settled_from_nurse,coalesce(l.paid_to_nurse,0)::text AS paid_to_nurse,
     (coalesce(l.cash_held,0)-coalesce(l.nurse_payable,0))::text AS balance,
-    greatest(0,l.cash_held-l.nurse_payable)::text AS outstanding_dues,
+    p.outstanding_dues::text,
     coalesce(h.prepaid,0)::text AS reserved_prepaid,coalesce(h.credit,0)::text AS reserved_credit,
     (coalesce(h.prepaid,0)+coalesce(h.credit,0))::text AS total_reserved,
-    greatest(0,a.prepaid_balance-coalesce(h.prepaid,0))::text AS available_prepaid,
-    (a.credit_limit>0 AND greatest(0,l.cash_held-l.nurse_payable)+coalesce(h.credit,0)>a.credit_limit
-      OR coalesce(h.credit,0)>a.credit_limit) AS credit_limit_exceeded,
-    CASE WHEN a.financial_model='PREPAID' THEN '0' ELSE
-      greatest(0,a.credit_limit-greatest(0,l.cash_held-l.nurse_payable)-coalesce(h.credit,0))::text END AS available_credit,
-    nurse_financial_account_reasons($1::uuid,coalesce(a.currency_code,l.currency)) AS reason_codes
+    p.available_prepaid::text,p.available_credit::text,p.credit_limit_exceeded,p.reason_codes
   FROM accounts a FULL JOIN ledger l ON l.currency=a.currency_code
   LEFT JOIN LATERAL (
     SELECT sum(prepaid_amount) AS prepaid,sum(credit_amount) AS credit
     FROM financial_reservations WHERE currency_account_id=a.id AND status='HELD'
-  ) h ON true ORDER BY coalesce(a.currency_code,l.currency)`,[nurseId])).rows;
+  ) h ON true
+  LEFT JOIN nurse_financial_accounts legacy ON legacy.nurse_id=$1::uuid
+  CROSS JOIN LATERAL nurse_financial_position_policy(a.financial_model,a.prepaid_balance,
+    coalesce(h.prepaid,0),coalesce(h.credit,0),a.credit_limit,
+    coalesce(l.cash_held,0)-coalesce(l.nurse_payable,0),
+    (SELECT coalesce(sum(x.outstanding),0) FROM nurse_uncovered_commission(a.id) x),
+    a.administratively_restricted,legacy.reconciliation_required) p
+  ORDER BY coalesce(a.currency_code,l.currency)`,[nurseId])).rows;
 }

@@ -67,20 +67,14 @@ export class AssignmentOrchestrator {
     const account = (await client.query(`SELECT * FROM nurse_financial_currency_accounts
       WHERE nurse_id=$1 AND currency_code=$2 FOR UPDATE`,[input.nurseId,currencyCode])).rows[0];
     if (!account) conflict('FINANCIAL_SETUP_REQUIRED');
-    if (account.settlement_required) conflict('SETTLEMENT_REQUIRED');
-    const held=(await client.query(`SELECT coalesce(sum(prepaid_amount),0) AS prepaid,
-      coalesce(sum(credit_amount),0) AS credit FROM financial_reservations
-      WHERE currency_account_id=$1 AND status='HELD'`,[account.id])).rows[0];
-    const position=(await client.query(`SELECT greatest(coalesce(sum(debit_amount-credit_amount),0),0) AS dues
-      FROM financial_ledger_entries WHERE currency=$2 AND account_id IN
-      ('CASH_HELD_BY_NURSE:'||$1::text,'NURSE_PAYABLE:'||$1::text)`,[input.nurseId,currencyCode])).rows[0];
-    const positive=(value:bigint)=>value>0n?value:0n;
-    const prepaidAvailable=positive(toMinor(account.prepaid_balance)-toMinor(held.prepaid));
-    const prepaidAmount=account.financial_model==='RECEIVABLES'?0n:estimated<prepaidAvailable?estimated:prepaidAvailable;
+    const position=(await client.query(`SELECT * FROM nurse_currency_financial_position($1,$2)`,
+      [input.nurseId,currencyCode])).rows[0];
+    if (position.blocked) conflict(position.reason_codes[0] ?? 'SETTLEMENT_REQUIRED');
+    const prepaidAvailable=toMinor(position.available_prepaid);
+    const prepaidAmount=estimated<prepaidAvailable?estimated:prepaidAvailable;
     const creditAmount=estimated-prepaidAmount;
     if (account.financial_model==='PREPAID' && creditAmount>0n) conflict('INSUFFICIENT_PREPAID_BALANCE');
-    const creditAvailable=positive(toMinor(account.credit_limit)-toMinor(position.dues)-toMinor(held.credit));
-    if (creditAmount>creditAvailable) conflict('FINANCIAL_LIMIT_REACHED');
+    if (creditAmount>toMinor(position.available_credit)) conflict('FINANCIAL_LIMIT_REACHED');
     const reservation=await client.query(`INSERT INTO financial_reservations(
       account_id,amount,reference_id,status,nurse_id,prepaid_amount,credit_amount,currency_code,currency_account_id
     ) VALUES($1,$2,$3,'HELD',$4,$5,$6,$7,$8)
