@@ -1,0 +1,352 @@
+[
+  {
+    "fixId": "RC5-001",
+    "originalFile": "apps/api/src/auth/auth.guard.ts",
+    "originalLines": "12–42",
+    "rootCause": "Shared IP buckets ran before token verification.",
+    "changedFiles": [
+      "apps/api/src/app.module.ts",
+      "apps/api/src/auth/auth.controller.ts",
+      "apps/api/src/auth/auth.guard.ts",
+      "apps/api/src/auth/request-identity.service.ts",
+      "apps/api/src/main.ts",
+      "apps/api/src/observability/operational-metrics.service.ts",
+      "apps/api/src/rate-limit/authenticated-rate-limit.guard.ts",
+      "apps/api/src/rate-limit/rate-limit-policy.service.ts",
+      "apps/api/src/rate-limit/rate-limit-storage.service.ts"
+    ],
+    "correctedFunction": "AuthenticatedRateLimitGuard.canActivate",
+    "commitSha": "1d809ff42151ca82452eebc6ab8615f1ca5da823",
+    "verificationCommand": "node --test apps/api/tests/rc5-runtime.pg.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "100 users on one IP and distributed rate limits passed.",
+    "remainingBlocker": "Trusted-proxy address diversity and explicit outage/SOS load cases remain unverified.",
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50",
+      "f91a69ac4d5d1d77c12dc11fe6730f6ec6aa9850"
+    ]
+  },
+  {
+    "fixId": "RC5-002",
+    "originalFile": "apps/api/src/realtime/live.gateway.ts",
+    "originalLines": "151–180",
+    "rootCause": "GPS quota was scoped to the socket or HTTP transport.",
+    "changedFiles": [
+      "apps/api/src/live-location/live-location.service.ts",
+      "apps/api/src/rate-limit/authenticated-rate-limit.guard.ts",
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/nurse_app/lib/availability_manager.dart",
+      "apps/nurse_app/lib/features/visit/visit_store.dart",
+      "packages/flutter_core/lib/src/realtime.dart"
+    ],
+    "correctedFunction": "LiveLocationService.ingest",
+    "commitSha": "8607297efd6df856d01953c98f894ed6200a682d",
+    "verificationCommand": "node --test apps/api/tests/rc5-runtime.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Two API processes and two sockets shared three allowed GPS mutations, then rejected excess HTTP and socket attempts.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50"
+    ]
+  },
+  {
+    "fixId": "RC5-003",
+    "originalFile": "apps/api/src/dispatch/dispatch.service.ts",
+    "originalLines": "154–194",
+    "rootCause": "ETA could read a PostgreSQL checkpoint outside its configured policy.",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts"
+    ],
+    "correctedFunction": "DispatchService.estimateDeparture",
+    "commitSha": "09287125bebab240374dcdd10af3819285a6526b",
+    "verificationCommand": "node --test apps/api/tests/dispatch_acceptance.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Fixed ETA and acceptance replay passed.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "8090af7ff26a3388a5422885215a9b5c3550212c"
+    ]
+  },
+  {
+    "fixId": "RC5-004",
+    "originalFile": "apps/api/src/dispatch/assignment.orchestrator.ts",
+    "originalLines": "assignLocked, from 46",
+    "rootCause": "Travel pricing queried a second nurse position after approval.",
+    "changedFiles": [
+      "apps/api/src/dispatch/assignment.orchestrator.ts",
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/nurse-eligibility.engine.ts",
+      "apps/api/src/dispatch/travel-distance.ts",
+      "infra/db/migrations/091_rc5_travel_distance_snapshot.sql",
+      "packages/backend-policy/schema.mjs",
+      "apps/api/src/pricing/pricing.ts",
+      "apps/api/src/dispatch/travel-distance.ts"
+    ],
+    "correctedFunction": "snapshotTravelDistance",
+    "commitSha": "39257fd8f089ed58f0477ab75e1b106141f8dbf9",
+    "verificationCommand": "node --test apps/api/tests/rc3-financial-lifecycle.pg.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "End-to-end invoice and assignment lifecycle tests passed.",
+    "remainingBlocker": "Complete standalone travel snapshot source comparison across Redis and PostgreSQL remains unverified.",
+    "followUpCommitShas": [
+      "5945cb80e8a7345155e119756ebeda8f2c794556",
+      "8090af7ff26a3388a5422885215a9b5c3550212c",
+      "7eaa04a270073a97878261dccbab6058b50ec21d"
+    ]
+  },
+  {
+    "fixId": "RC5-005",
+    "originalFile": "apps/api/src/nurses/nurse-me.controller.ts",
+    "originalLines": "121–135",
+    "rootCause": "Readiness and eligibility disagreed on captured time and accuracy.",
+    "changedFiles": [
+      "apps/api/src/nurses/nurse-me.controller.ts",
+      "infra/db/migrations/092_rc5_location_timestamp_policy.sql",
+      "packages/backend-policy/live-location.d.mts",
+      "packages/backend-policy/live-location.mjs",
+      "packages/backend-policy/schema.mjs"
+    ],
+    "correctedFunction": "locationRejection; NurseMeController.readiness",
+    "commitSha": "4ec20e19c69c7efa6c944822dfc0653e90fd5b5d",
+    "verificationCommand": "node --test apps/api/tests/rc2-backend-closures.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Location freshness and authoritative reader checks passed.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50",
+      "8090af7ff26a3388a5422885215a9b5c3550212c"
+    ]
+  },
+  {
+    "fixId": "RC5-006",
+    "originalFile": "apps/api/src/requests/request-recovery.service.ts",
+    "originalLines": "27–30, 45–49",
+    "rootCause": "Recovery read a checkpoint independent of authorized tracking.",
+    "changedFiles": [
+      "apps/api/src/live-location/live-location-read.service.ts",
+      "apps/api/src/requests/request-recovery.service.ts",
+      "apps/api/src/requests/requests.service.ts",
+      "apps/patient_app/lib/features/tracking/tracking_store.dart",
+      "packages/flutter_core/lib/src/core/api_models.dart"
+    ],
+    "correctedFunction": "LiveLocationReadService.getNurseLocations; patientTrackingLocation",
+    "commitSha": "444392d4c59c6f67dd4cbd252ca7b0cc25b0efb8",
+    "verificationCommand": "node --test apps/api/tests/core-stabilization.pg.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Backend recovery and lifecycle regressions passed.",
+    "remainingBlocker": "Device restart and measured batch-query bounds under multiple in-flight tracks remain unverified.",
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50",
+      "8090af7ff26a3388a5422885215a9b5c3550212c"
+    ]
+  },
+  {
+    "fixId": "RC5-007",
+    "originalFile": "apps/nurse_app/lib/features/offers/offer_store.dart",
+    "originalLines": "108–183",
+    "rootCause": "The alarm used the first raw row rather than the selected offer.",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/nurse_app/lib/features/offers/offer_store.dart",
+      "apps/nurse_app/lib/alarm.dart"
+    ],
+    "correctedFunction": "OfferStore.ingestRawOffers",
+    "commitSha": "55acbf90de10a7df32e7fe5b4f835fe29df24e7d",
+    "verificationCommand": "cd apps/nurse_app && flutter test --no-pub test/rc5_offer_snapshot_test.dart",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Expired first row and selected valid offer checked.",
+    "remainingBlocker": "FCM sound, lock screen, and tap routing on physical phones are blocked.",
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50"
+    ]
+  },
+  {
+    "fixId": "RC5-008",
+    "originalFile": "apps/nurse_app/lib/features/offers/offer_store.dart",
+    "originalLines": "148–152",
+    "rootCause": "Repeated offer ID skipped updated details and timer.",
+    "changedFiles": [
+      "apps/nurse_app/lib/features/offers/offer_store.dart"
+    ],
+    "correctedFunction": "OfferStore.ingestRawOffers",
+    "commitSha": "98a09d225b442075b3de63b28f82fc1527f0a131",
+    "verificationCommand": "cd apps/nurse_app && flutter test --no-pub test/rc5_offer_snapshot_test.dart",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Same offer replacement updates earnings and expiry.",
+    "remainingBlocker": "Real-device repeat alert behavior is blocked."
+  },
+  {
+    "fixId": "RC5-009",
+    "originalFile": "apps/nurse_app/lib/features/offers/offer_store.dart",
+    "originalLines": "74–82, 103–183, 223–275",
+    "rootCause": "Concurrent fetches and partial result sets could replace the queue.",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/nurses/nurses.controller.ts",
+      "apps/nurse_app/lib/availability_manager.dart",
+      "apps/nurse_app/lib/core/nurse_session_coordinator.dart",
+      "apps/nurse_app/lib/features/availability/availability_store.dart",
+      "apps/nurse_app/lib/features/offers/offer_store.dart"
+    ],
+    "correctedFunction": "OfferStore.fetchOpenOffers; DispatchService.offerPage",
+    "commitSha": "11699fa929fb4fb7276d7dce91c43ea2b531362a",
+    "verificationCommand": "cd apps/nurse_app && flutter test --no-pub test/rc5_offer_snapshot_test.dart",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Shared fetch, old-session response, partial preservation and closed offer rejection passed.",
+    "remainingBlocker": "A full test of several pages with concurrent events remains unverified.",
+    "followUpCommitShas": [
+      "27ede82707325c42d74a1b34e9baefe6ffec5265"
+    ]
+  },
+  {
+    "fixId": "RC5-010",
+    "originalFile": "infra/db/migrations/087_rc4_legacy_financial_reconciliation.sql",
+    "originalLines": "17–18",
+    "rootCause": "Zero credit was treated differently by recomputation and assignment.",
+    "changedFiles": [
+      "apps/api/src/dispatch/assignment.orchestrator.ts",
+      "apps/api/src/nurses/nurse-financial-positions.ts",
+      "infra/db/migrations/093_rc5_financial_position_policy.sql",
+      "packages/backend-policy/schema.mjs"
+    ],
+    "correctedFunction": "nurse_financial_position_policy",
+    "commitSha": "6466cafa8428d405ff22092b966d1a680c05e068",
+    "verificationCommand": "node --test apps/api/tests/rc5-runtime.pg.test.mjs apps/api/tests/rc3-financial-lifecycle.pg.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "RC5 SQL checks cover zero and positive credit, credited reservations, PREPAID exposure, HYBRID credit, and uncovered commission; lifecycle integration passed.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "958b06dd0ac2b994351e2aec7b922b0daa65daae"
+    ]
+  },
+  {
+    "fixId": "RC5-011",
+    "originalFile": "apps/api/src/admin/account-removal.ts",
+    "originalLines": "9–42",
+    "rootCause": "Account deletion omitted reservations and unresolved escalations.",
+    "changedFiles": [
+      "apps/api/src/admin/account-closure-eligibility.service.ts",
+      "apps/api/src/admin/account-removal.ts",
+      "apps/api/src/admin/admin-nurses.controller.ts",
+      "apps/api/src/admin/admin-users.controller.ts",
+      "apps/api/src/care-plans/care-plans.service.ts",
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/api/src/requests/requests.service.ts",
+      "infra/db/migrations/094_rc5_account_closure.sql",
+      "packages/backend-policy/schema.mjs"
+    ],
+    "correctedFunction": "AccountClosureEligibilityService.inspect",
+    "commitSha": "2e1aa59a4c16181226d0a4fc34349eebebf32d00",
+    "verificationCommand": "node --test apps/api/tests/admin-schedule-accounts.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Open reservations keep closure pending and eligible final deletion revokes sessions and push tokens.",
+    "remainingBlocker": "Active escalation, unpaid invoice, and closure versus acceptance race need dedicated tests.",
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50"
+    ]
+  },
+  {
+    "fixId": "RC5-012",
+    "originalFile": "apps/api/src/admin/admin-schedule.service.ts",
+    "originalLines": "45–69",
+    "rootCause": "Administrative removal directly mutated request state and emitted incomplete events.",
+    "changedFiles": [
+      "apps/api/src/admin/admin-schedule.controller.ts",
+      "apps/api/src/admin/admin-schedule.service.ts",
+      "apps/api/src/requests/cancellation.service.ts",
+      "infra/db/migrations/095_rc5_admin_cancellation.sql",
+      "packages/backend-policy/schema.mjs"
+    ],
+    "correctedFunction": "cancelRequestAdministratively; executeCancellation",
+    "commitSha": "72e1d9728b65c2df10ea050b938fd9ce1f677d61",
+    "verificationCommand": "node --test apps/api/tests/admin-schedule-accounts.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "observedEvidence": "Administrative cancel, replay, private recipient, and independent archival verified.",
+    "remainingBlocker": "Administrative cancellation under concurrent staff and nurse mutations needs its own race test.",
+    "followUpCommitShas": [
+      "5945cb80e8a7345155e119756ebeda8f2c794556",
+      "f91a69ac4d5d1d77c12dc11fe6730f6ec6aa9850"
+    ]
+  },
+  {
+    "fixId": "RC5-013",
+    "originalFile": "apps/api/src/requests/cancellation.service.ts",
+    "originalLines": "121–173",
+    "rootCause": "Work status was computed before releasing financial holds and read raw PostgreSQL GPS.",
+    "changedFiles": [
+      "apps/api/src/admin/admin-schedule.service.ts",
+      "apps/api/src/app.module.ts",
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/nurses/nurse-work-status-derivation.service.ts",
+      "apps/api/src/pricing/pricing.ts",
+      "apps/api/src/requests/cancellation.service.ts",
+      "apps/api/src/requests/requests.service.ts",
+      "apps/api/src/safety/safe-abort.repository.ts"
+    ],
+    "correctedFunction": "NurseWorkStatusDerivationService.restore",
+    "commitSha": "5945cb80e8a7345155e119756ebeda8f2c794556",
+    "verificationCommand": "node --test apps/api/tests/dispatch_acceptance.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Cancellation, completion and separate active assignment regressions passed.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50"
+    ]
+  },
+  {
+    "fixId": "RC5-014",
+    "originalFile": "apps/api/src/admin/admin-schedule.service.ts",
+    "originalLines": "10–26",
+    "rootCause": "Schedules omitted RESERVED assignments and clients collapsed distinct errors.",
+    "changedFiles": [
+      "apps/admin_web/src/pages_schedule.tsx",
+      "apps/api/src/nurses/nurses.service.ts",
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/api/src/realtime/private-event.ts",
+      "apps/nurse_app/lib/app/nurse_app.dart",
+      "apps/nurse_app/lib/features/offers/offer_store.dart",
+      "apps/patient_app/lib/features/tracking/tracking_store.dart",
+      "packages/flutter_core/lib/src/errors.dart"
+    ],
+    "correctedFunction": "AdminScheduleService.list; mapApiFailure",
+    "commitSha": "27ede82707325c42d74a1b34e9baefe6ffec5265",
+    "verificationCommand": "node --test apps/api/tests/admin-schedule-accounts.test.mjs",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "RESERVED and actual arrival display verified with shared Flutter error tests.",
+    "remainingBlocker": null,
+    "followUpCommitShas": [
+      "ad5f85cee3582db68d203ea81d0953d2fcd76b50"
+    ]
+  },
+  {
+    "fixId": "RC5-015",
+    "originalFile": "apps/api/src/dispatch/dispatch.service.ts",
+    "originalLines": "59–143",
+    "rootCause": "Duplicate reads and policy resolution extended the accept transaction.",
+    "changedFiles": [
+      "apps/api/src/db/db.service.ts",
+      "apps/api/src/dispatch/assignment.orchestrator.ts",
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/nurse-eligibility.engine.ts",
+      "apps/api/src/live-location/geo-index.service.ts",
+      "apps/api/src/live-location/live-location-read.service.ts",
+      "apps/api/src/observability/operational-metrics.service.ts",
+      "infra/db/migrations/096_rc5_assignment_snapshot_policy.sql",
+      "packages/backend-policy/schema.mjs",
+      "apps/api/src/dispatch/offer-outbox.ts",
+      "apps/api/src/rate-limit/authenticated-rate-limit.guard.ts",
+      "apps/api/src/rate-limit/rate-limit-policy.service.ts",
+      "apps/api/src/requests/cancellation.service.ts",
+      "apps/api/src/requests/request-lifecycle.ts"
+    ],
+    "correctedFunction": "DispatchService.accept; AssignmentOrchestrator.assignLocked",
+    "commitSha": "a9b2aac968d7374a497617f1a52475edc1bfa693",
+    "verificationCommand": "node apps/api/scripts/rc5-mixed-load.mjs",
+    "verificationResult": "FAILED",
+    "observedEvidence": "Accept P95 A/B/D: {'A': 170.192, 'B': 397.878, 'D': 227.582}. Unexpected HTTP 429: 0. Normal-read P95 D: 215.305 ms.",
+    "remainingBlocker": "At least one measured accept, create or read latency threshold or error budget was missed.",
+    "followUpCommitShas": [
+      "f91a69ac4d5d1d77c12dc11fe6730f6ec6aa9850"
+    ]
+  }
+]

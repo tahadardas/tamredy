@@ -1,0 +1,4 @@
+Source 7eaa04a270073a97878261dccbab6058b50ec21d
+[tamreedy-api:rc5-7eaa04a27007] sha256:f4504f0059d13eb46e528a3e058d23df6b2a38a4bb9609ba8784d210cbf162ec linux/amd64
+[tamreedy-worker:rc5-7eaa04a27007] sha256:cf4b6aeb56d52c01697817d1bb91c34de8469e0ba11bd63089a3b9f6eaaac42b linux/amd64
+[tamreedy-admin:rc5-7eaa04a27007] sha256:b5a13fe297e347a513c8750cdd9ac098ff274d4b25afcc62f19fe8e9ba27290f linux/amd64

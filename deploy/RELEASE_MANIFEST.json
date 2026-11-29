@@ -1,10 +1,11 @@
 {
-  "releaseName": "Tamreedy 3.1 RC4",
-  "releaseVersion": "3.1.0-rc.4",
-  "auditedBaseCommit": "c9e0c464b17a9b310bd52238c31792534bc1b244",
-  "targetBranch": "feature/tamreedy-rc4-release-gate",
-  "createdAt": "2026-11-28T22:34:45Z",
-  "sourceCommit": "bf54be6698ab60c9da8582eebe7ae4d095307a6c",
+  "releaseName": "Tamreedy 3.1 RC5",
+  "releaseVersion": "3.1.0-rc.5",
+  "releaseStatus": "NOT_PRODUCTION_READY",
+  "auditedBaseCommit": "50596526fc666ff92d87d727fd2f13757b0f6a13",
+  "targetBranch": "feature/tamreedy-rc5-runtime-closure",
+  "createdAt": "2026-11-29T06:46:45+00:00",
+  "sourceCommit": "7eaa04a270073a97878261dccbab6058b50ec21d",
   "serverArchitecture": "source-build",
   "requiredMigrations": [
     "001_core.sql",
@@ -89,361 +90,455 @@
     "087_rc4_legacy_financial_reconciliation.sql",
     "088_rc4_scheduled_departure_eligibility.sql",
     "089_rc4_dispatch_commission_resolution.sql",
-    "090_rc4_guardian_departure_recheck.sql"
+    "090_rc4_guardian_departure_recheck.sql",
+    "091_rc5_travel_distance_snapshot.sql",
+    "092_rc5_location_timestamp_policy.sql",
+    "093_rc5_financial_position_policy.sql",
+    "094_rc5_account_closure.sql",
+    "095_rc5_admin_cancellation.sql",
+    "096_rc5_assignment_snapshot_policy.sql"
   ],
-  "apiImageTag": "tamreedy-api:rc4-bf54be6698ab",
-  "workerImageTag": "tamreedy-worker:rc4-bf54be6698ab",
-  "adminImageTag": "tamreedy-admin:rc4-bf54be6698ab",
+  "apiImageTag": "tamreedy-api:rc5-7eaa04a27007",
+  "workerImageTag": "tamreedy-worker:rc5-7eaa04a27007",
+  "adminImageTag": "tamreedy-admin:rc5-7eaa04a27007",
   "sourceBundle": [
     {
       "path": "tamreedy-server.tar.gz",
-      "size": 1404841,
-      "sha256": "7746d168408c27c1c0a56675e0bb37bd63ad43aac763b8b014797a5182470ad2"
+      "size": 1424615,
+      "sha256": "8b08a4ce21a5b41234ca0ad626467554bba42a5465afab11159e1de9a42285e2"
     },
     {
       "path": "tamreedy-server.zip",
-      "size": 1624387,
-      "sha256": "4b4f9f6ac0e06157648309e14001667ba9b6aa52faa0afb31365c402df430fcf"
+      "size": 1659307,
+      "sha256": "9955dc82ec51aeec37307ae5675e3409c2a3dcdb350b7cafa17f476600e5c510"
     }
   ],
   "prebuiltImagesAvailable": false,
   "prebuiltImagesArchive": null,
-  "signingType": "debug-signed-review",
-  "apiBaseUrl": "https://tamredy.dardus.com.sy/api",
-  "androidPatientArtifact": {
-    "applicationId": "com.tamreedy.patient",
-    "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
-    "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
-    "manifestPermissions": [
-      "android.permission.INTERNET",
-      "android.permission.ACCESS_FINE_LOCATION",
-      "android.permission.ACCESS_COARSE_LOCATION",
-      "android.permission.POST_NOTIFICATIONS",
-      "android.permission.WAKE_LOCK",
-      "android.permission.VIBRATE",
-      "android.permission.USE_FULL_SCREEN_INTENT",
-      "android.permission.RECEIVE_BOOT_COMPLETED",
-      "android.permission.RECORD_AUDIO",
-      "android.permission.MODIFY_AUDIO_SETTINGS",
-      "android.permission.BLUETOOTH_CONNECT",
-      "android.permission.ACCESS_NETWORK_STATE",
-      "com.google.android.c2dm.permission.RECEIVE",
-      "com.google.android.gms.permission.AD_ID",
-      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
-      "android.permission.ACCESS_ADSERVICES_AD_ID",
-      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
-      "com.tamreedy.patient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-      "android.permission.BLUETOOTH"
-    ],
-    "versionName": "3.1.0-rc.4",
-    "versionCode": 8,
-    "signingType": "debug-signed-review",
-    "apk": {
-      "path": "mobile/tamreedy-patient-3.1.0-rc.4-debug-signed-review.apk",
-      "size": 100441449,
-      "sha256": "70a165a3328ce26fad09365031f8c901e1e5548e9a1561c2bdaedba98a6a9b31"
-    },
-    "aab": {
-      "path": "mobile/tamreedy-patient-3.1.0-rc.4-debug-signed-review.aab",
-      "size": 81062695,
-      "sha256": "4115b55f7c5644e77d0190e2036c82829248650ae7c5bce6c2ce833f290cd704"
-    }
-  },
-  "androidNurseArtifact": {
-    "applicationId": "com.tamreedy.nurse",
-    "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
-    "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
-    "manifestPermissions": [
-      "android.permission.INTERNET",
-      "android.permission.ACCESS_FINE_LOCATION",
-      "android.permission.ACCESS_COARSE_LOCATION",
-      "android.permission.POST_NOTIFICATIONS",
-      "android.permission.FOREGROUND_SERVICE",
-      "android.permission.FOREGROUND_SERVICE_LOCATION",
-      "android.permission.WAKE_LOCK",
-      "android.permission.VIBRATE",
-      "android.permission.USE_FULL_SCREEN_INTENT",
-      "android.permission.RECEIVE_BOOT_COMPLETED",
-      "android.permission.RECORD_AUDIO",
-      "android.permission.MODIFY_AUDIO_SETTINGS",
-      "android.permission.BLUETOOTH_CONNECT",
-      "android.permission.ACCESS_NETWORK_STATE",
-      "com.google.android.c2dm.permission.RECEIVE",
-      "com.google.android.gms.permission.AD_ID",
-      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
-      "android.permission.ACCESS_ADSERVICES_AD_ID",
-      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
-      "com.tamreedy.nurse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-      "android.permission.BLUETOOTH"
-    ],
-    "versionName": "3.1.0-rc.4",
-    "versionCode": 8,
-    "signingType": "debug-signed-review",
-    "apk": {
-      "path": "mobile/tamreedy-nurse-3.1.0-rc.4-debug-signed-review.apk",
-      "size": 99474189,
-      "sha256": "28d5559872ed06ba525e58ade8ada633a4f3c68a978f3130e9603092664cd8b7"
-    },
-    "aab": {
-      "path": "mobile/tamreedy-nurse-3.1.0-rc.4-debug-signed-review.aab",
-      "size": 80245225,
-      "sha256": "e5f20b123fd97ba8f0339c04a871476bdfe59c0938dce5a9f93c4ec4ffd6fc56"
-    }
-  },
-  "serverUploadFiles": [
-    "tamreedy-server.tar.gz",
-    "RELEASE_MANIFEST.json",
-    "SHA256SUMS.txt"
+  "newMigrations": [
+    "091_rc5_travel_distance_snapshot.sql",
+    "092_rc5_location_timestamp_policy.sql",
+    "093_rc5_financial_position_policy.sql",
+    "094_rc5_account_closure.sql",
+    "095_rc5_admin_cancellation.sql",
+    "096_rc5_assignment_snapshot_policy.sql"
   ],
-  "dockerSmokeImages": [
-    {
-      "tag": "tamreedy-api:rc4-bf54be6698ab",
-      "imageId": "sha256:6cc708f047208c510de3afb1f821e8d421d25c3d1ef7ee2d269c47cb15b09ba7",
-      "architecture": "linux/amd64"
+  "testResults": {
+    "githubActions": {
+      "runId": "46234762546",
+      "conclusion": "success",
+      "jobs": {
+        "docker-smoke": "success",
+        "flutter": "success",
+        "backend": "success",
+        "release-package": "success"
+      },
+      "url": "https://github.com/tahadardas/tamredy/actions/runs/46234762546"
     },
-    {
-      "tag": "tamreedy-worker:rc4-bf54be6698ab",
-      "imageId": "sha256:724faeed81c734aed4e8ff78cc42a4cd7ff4b523be0fe82d429669ee07d404b0",
-      "architecture": "linux/amd64"
-    },
-    {
-      "tag": "tamreedy-admin:rc4-bf54be6698ab",
-      "imageId": "sha256:af049c1d9ae60cd57bd7b356c0ee1e7a31dfea265a21ea245a5c766bc1f16bb6",
-      "architecture": "linux/amd64"
-    }
-  ],
-  "fixturesOnly": true,
-  "deploymentFiles": [
-    {
-      "path": "DEPLOY_AR.txt",
-      "size": 3827,
-      "sha256": "00f30e8a8561c1cc196a5897661047e07bf51c5257ecea1ad305ab49523cbe14"
-    },
-    {
-      "path": "scripts/backup.sh",
-      "size": 3145,
-      "sha256": "b2e0f538402b00cb2559f53685534232b7245c4c9ebce72061cf3e00fedbe8de"
-    },
-    {
-      "path": "scripts/common.sh",
-      "size": 3702,
-      "sha256": "c1d9a1516d3fce9bf413410ffe2c00d40cd00f97abbac4459e61044ed69d5313"
-    },
-    {
-      "path": "scripts/deploy.sh",
-      "size": 2333,
-      "sha256": "26eabbab148cec9fe153aaa62d4f53065c487fff0ee877429d3abde669841c7f"
-    },
-    {
-      "path": "scripts/images.override.yml",
-      "size": 285,
-      "sha256": "c4160e0e7de877530f130e0e0a5349c97624b591d53db483922d71ebe58ddc11"
-    },
-    {
-      "path": "scripts/preflight.sh",
-      "size": 2085,
-      "sha256": "e49e486ccba0f23f8d04cf3befc4702c11de5d9be985274d95d05a877ecf341a"
-    },
-    {
-      "path": "scripts/release-checks.py",
-      "size": 10142,
-      "sha256": "0478deea0bdaf1423f013a091a2f763c5fe22116a1f78d9fca59e5b240c1fa85"
-    },
-    {
-      "path": "scripts/rollback.sh",
-      "size": 2109,
-      "sha256": "bcbd0283f4fc85bac3a07b14e5b093cb111c4076b062924f82121099d0706920"
-    },
-    {
-      "path": "scripts/verify.sh",
-      "size": 1812,
-      "sha256": "3399fe9a6c5366d146faeed44a5cb08810458c7fb42a9fa6de7dc6bd8a5a839b"
-    }
-  ],
-  "evidenceFiles": [
-    {
-      "path": "rc4-validation/load-rc4.json",
-      "size": 8587,
-      "sha256": "835e5d5c8e415dc9a5a7ffdec207b9afb623ee24ab8f6e13eed91d8c91460a2d"
-    },
-    {
-      "path": "rc4-validation/dispatch-query-plan.json",
-      "size": 20014,
-      "sha256": "48c1b5dc47449acd1cdc0211f149d152951a65474e3dc45a590c3f2de03b30de"
-    },
-    {
-      "path": "rc4-validation/restore.txt",
-      "size": 149,
-      "sha256": "28605d7e06cea79c50c1b6316dd6b666276fa612e80fca39d60d715726ed29bb"
-    },
-    {
-      "path": "rc4-validation/concurrency.txt",
-      "size": 319,
-      "sha256": "703872283ce6f1ec980aff26f213fdcbf1d4f7cbf530c50cc0c4a92bf2017fa7"
-    },
-    {
-      "path": "rc4-validation/positions.txt",
-      "size": 125,
-      "sha256": "21e934c51f95660b9c9dca02b31f608e6a20e81c44311a693a585b2d492b0468"
-    },
-    {
-      "path": "rc4-validation/fresh-migrations.txt",
-      "size": 3642,
-      "sha256": "0c01b2722349568525e277c231deef77f71572e068192a469b59ec34546d432b"
-    },
-    {
-      "path": "rc4-validation/android.json",
-      "size": 2640,
-      "sha256": "35f76511936a1275641e1605470f72e39272a081a76f47db89d99c35a780ac8f"
-    },
-    {
-      "path": "rc4-validation/github/backend-results.txt",
-      "size": 20539,
-      "sha256": "7b641981f5705d5a217c374f73f9775a5aa4e8bb8cfc85c109fef8f36c760376"
-    },
-    {
-      "path": "rc4-validation/github/docs/rc2-evidence/socket-load-500.json",
-      "size": 1296,
-      "sha256": "ce6e8bec3c299bc9c8683d3462f1f38e4b458b54f7e5b17e25d0476237a4d1f2"
-    },
-    {
-      "path": "rc4-validation/docker/rc4-docker.txt",
-      "size": 401,
-      "sha256": "a97cefe225bfc75e5be6bd90a0df6e30336a6a3da9d3bf68fcaa89854060ef76"
-    }
-  ],
-  "fixMatrix": {
-    "path": "RC4_FIX_MATRIX.json",
-    "size": 14467,
-    "sha256": "538838846af42b9b39d910453bc5bbb75cac046f6652b2fe07f35bfe974f656c"
-  },
-  "validationResults": {
-    "githubReleaseGate": {
-      "status": "PASS",
-      "run": "https://github.com/tahadardas/tamredy/actions/runs/46196585084",
-      "sourceCommit": "bf54be6698ab60c9da8582eebe7ae4d095307a6c",
-      "apiTests": 206,
-      "workerTests": 14,
-      "concurrentTests": 2,
-      "socketLoadTests": 1,
-      "skippedBackend": 0,
-      "builds": [
-        "typecheck",
-        "api",
-        "worker",
-        "admin-web"
-      ],
-      "flutterPackages": [
-        "flutter_core",
-        "patient_app",
-        "nurse_app"
-      ]
-    },
-    "postgresql": {
-      "status": "PASS",
-      "freshMigrations": 83,
-      "postgis": true,
-      "upgradeFromMigration": "051",
-      "restoreChecked": true
-    },
-    "redis": {
-      "status": "PASS",
-      "realPubSubSubscribers": 2,
-      "geoLoad": true,
-      "postgresFallbackChecked": true
+    "backend": {
+      "passed": 209,
+      "failed": 0,
+      "skipped": 0
     },
     "flutter": {
-      "status": "PASS",
-      "localPreGateCounts": {
-        "flutter_core": 43,
-        "patient_app": 24,
-        "nurse_app": 22
-      },
-      "finalRevisionVerifiedBy": "https://github.com/tahadardas/tamredy/actions/runs/46196585084"
+      "analyze": "PASS",
+      "corePassed": 43,
+      "patientPassed": 24,
+      "nursePassed": 24
     },
-    "concurrency": {
+    "worker": "PASS",
+    "freshMigrations": "PASS",
+    "upgradeThroughRc4": "PASS",
+    "concurrency100": {
       "status": "PASS",
-      "simultaneousAcceptors": 100,
-      "winners": 1,
-      "cancelAcceptRace": true
+      "uniqueActiveAssignment": 1,
+      "duplicateFinancialHolds": 0
     },
-    "webSocket": {
+    "socket500": {
       "status": "PASS",
-      "authenticated": 500,
-      "cacheMode": "single-replica-direct",
-      "propagation": {
-        "count": 500,
-        "p50Ms": 146.315,
-        "p95Ms": 171.91,
-        "p99Ms": 172.979
-      },
-      "crossAccountViolations": 0
+      "evidence": "deploy/rc5-validation/socket-load-500.json",
+      "realtimePropagationP95Ms": 174.467
     },
-    "mixedPerformance": {
-      "status": "FAIL",
-      "syntheticLevels": [
-        "A",
-        "B",
-        "D"
-      ],
-      "http429Count": 40,
-      "rateLimitScope": "single runner IP",
-      "levelBAcceptP95Ms": 339.823,
-      "readCreateGoalsMet": true,
-      "explainMs": {
-        "planningMs": 18.243,
-        "executionMs": 5.169
-      },
-      "firstRun": "Stopped before measurement while the Redis connection became ready; measured run warmed the connection."
-    },
-    "restore": {
+    "redisMultiReplica": {
       "status": "PASS",
-      "databaseRestored": true,
-      "encryptedFilesRestored": true,
-      "matchingKeyVerified": true,
-      "differentKeyRejected": true,
-      "originalSchemaVerified": true,
-      "productionArchiveUsed": false
-    },
-    "containerSmoke": {
-      "status": "PASS",
-      "run": "https://github.com/tahadardas/tamredy/actions/runs/46196929330",
-      "sourceCommit": "bf54be6698ab60c9da8582eebe7ae4d095307a6c",
-      "architecture": "linux/amd64",
-      "environment": "isolated runner with synthetic configuration and FCM/WebRTC disabled"
-    },
-    "sourceArchives": {
-      "status": "PASS",
-      "formats": [
-        "tar.gz",
-        "zip"
-      ],
-      "verified": [
-        "checksums",
-        "extraction",
-        "migration completeness"
-      ]
-    },
-    "androidReviewBuilds": {
-      "status": "PASS",
-      "outputs": 4,
-      "packageIdsUnchanged": true,
-      "firebaseConfigProjectsMatch": true,
-      "firebaseDeviceDelivery": "NOT_RUN",
-      "verifiedBuildUrl": true,
-      "reviewCode": "8"
+      "concurrentAuthenticatedUsersOnOneIP": 100,
+      "realtimePropagationMs": 5.5,
+      "sharedGpsQuota": "PASS",
+      "retryAfter": "PASS"
     }
   },
+  "performance": {
+    "status": "FAILED",
+    "reason": "B accept P95 397.878 ms >= 300 ms",
+    "acceptP95GateMs": 300,
+    "createP95GateMs": 500,
+    "readP95GateMs": 300,
+    "rc4BenchmarkCommit": "bf54be6698ab60c9da8582eebe7ae4d095307a6c",
+    "rc4": {
+      "A": {
+        "patients": 10,
+        "nurses": 10,
+        "httpRequests": 40,
+        "accept": {
+          "count": 10,
+          "p50Ms": 137.488,
+          "p95Ms": 190.39,
+          "p99Ms": 190.39
+        },
+        "create": {
+          "count": 10,
+          "p50Ms": 142.517,
+          "p95Ms": 163.724,
+          "p99Ms": 163.724
+        },
+        "read": {
+          "count": 10,
+          "p50Ms": 58.907,
+          "p95Ms": 85.527,
+          "p99Ms": 85.527
+        },
+        "location": {
+          "count": 10,
+          "p50Ms": 248.931,
+          "p95Ms": 301.776,
+          "p99Ms": 301.776
+        },
+        "dispatch": {
+          "count": 10,
+          "p50Ms": 281.493,
+          "p95Ms": 362.598,
+          "p99Ms": 362.598
+        }
+      },
+      "B": {
+        "patients": 50,
+        "nurses": 30,
+        "httpRequests": 160,
+        "accept": {
+          "count": 30,
+          "p50Ms": 317.196,
+          "p95Ms": 339.823,
+          "p99Ms": 339.897
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 278.874,
+          "p95Ms": 315.708,
+          "p99Ms": 321.988
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 122.826,
+          "p95Ms": 154.337,
+          "p99Ms": 157.765
+        },
+        "location": {
+          "count": 30,
+          "p50Ms": 270.942,
+          "p95Ms": 342.242,
+          "p99Ms": 345.146
+        },
+        "dispatch": {
+          "count": 50,
+          "p50Ms": 1129.596,
+          "p95Ms": 1829.599,
+          "p99Ms": 1895.854
+        }
+      },
+      "D": {
+        "patients": 50,
+        "nurses": 30,
+        "httpRequests": 250,
+        "accept": {
+          "count": 30,
+          "p50Ms": 169.733,
+          "p95Ms": 189.801,
+          "p99Ms": 194.227
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 347.832,
+          "p95Ms": 372.865,
+          "p99Ms": 376.827
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 186.932,
+          "p95Ms": 227.516,
+          "p99Ms": 231.243
+        },
+        "location": {
+          "count": 120,
+          "p50Ms": 52.694,
+          "p95Ms": 538.237,
+          "p99Ms": 557.936
+        },
+        "dispatch": {
+          "count": 50,
+          "p50Ms": 1242.568,
+          "p95Ms": 2090.51,
+          "p99Ms": 2169.704
+        }
+      }
+    },
+    "rc5": {
+      "A": {
+        "patients": 10,
+        "nurses": 10,
+        "httpRequests": 40,
+        "accept": {
+          "count": 10,
+          "p50Ms": 126.367,
+          "p95Ms": 170.192,
+          "p99Ms": 170.192
+        },
+        "create": {
+          "count": 10,
+          "p50Ms": 178.006,
+          "p95Ms": 212.484,
+          "p99Ms": 212.484
+        },
+        "read": {
+          "count": 10,
+          "p50Ms": 80.335,
+          "p95Ms": 93.485,
+          "p99Ms": 93.485
+        },
+        "location": {
+          "count": 10,
+          "p50Ms": 336.272,
+          "p95Ms": 414.335,
+          "p99Ms": 414.335
+        },
+        "dispatch": {
+          "count": 10,
+          "p50Ms": 423.816,
+          "p95Ms": 582.908,
+          "p99Ms": 582.908
+        }
+      },
+      "B": {
+        "patients": 50,
+        "nurses": 30,
+        "httpRequests": 160,
+        "accept": {
+          "count": 30,
+          "p50Ms": 354.095,
+          "p95Ms": 397.878,
+          "p99Ms": 404.87
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 336.729,
+          "p95Ms": 378.514,
+          "p99Ms": 382.987
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 224.393,
+          "p95Ms": 258.954,
+          "p99Ms": 261.01
+        },
+        "location": {
+          "count": 30,
+          "p50Ms": 325.342,
+          "p95Ms": 356.101,
+          "p99Ms": 361.062
+        },
+        "dispatch": {
+          "count": 50,
+          "p50Ms": 2001.291,
+          "p95Ms": 3337.623,
+          "p99Ms": 3449.547
+        }
+      },
+      "D": {
+        "patients": 50,
+        "nurses": 30,
+        "httpRequests": 250,
+        "accept": {
+          "count": 30,
+          "p50Ms": 204.621,
+          "p95Ms": 227.582,
+          "p99Ms": 227.697
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 229.42,
+          "p95Ms": 249.501,
+          "p99Ms": 251.122
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 165.349,
+          "p95Ms": 215.305,
+          "p99Ms": 216.737
+        },
+        "location": {
+          "count": 120,
+          "p50Ms": 90.592,
+          "p95Ms": 245.701,
+          "p99Ms": 245.818
+        },
+        "dispatch": {
+          "count": 50,
+          "p50Ms": 1452.636,
+          "p95Ms": 2486.064,
+          "p99Ms": 2584.724
+        }
+      }
+    },
+    "rc4Unexpected429": 40,
+    "rc5Unexpected429": 0,
+    "successfulRequests": 450,
+    "databasePoolWaitPeak": 58,
+    "hostAppCpuMicroseconds": {
+      "user": 4093000,
+      "system": 2718000
+    },
+    "peakRssBytes": 208031744,
+    "rc5Evidence": "deploy/rc5-validation/load-rc5.json",
+    "limitOfMeasurement": "Loopback Windows host with dedicated test PostgreSQL and Redis. The mixed runner disabled realtime delivery; separate Redis and Socket.IO tests measured propagation.",
+    "intentionalHttp429": "Exercised in the Redis multi-replica test; the mixed load contained legitimate traffic only.",
+    "p95HistogramUpperBoundsMs": {
+      "database_pool_wait": 200.0,
+      "auth_duration": 200.0,
+      "rate_limit_duration": 50.0,
+      "request_lock_wait": 50.0,
+      "nurse_lock_wait": 25.0,
+      "eligibility_duration": 100.0,
+      "commission_duration": 25.0,
+      "reservation_duration": 25.0,
+      "assignment_transaction_duration": 300.0,
+      "outbox_insert_duration": 25.0
+    }
+  },
+  "build": {
+    "api": "PASS",
+    "worker": "PASS",
+    "adminWeb": "PASS",
+    "dockerSmoke": "PASS",
+    "dockerArchitecture": "linux/amd64",
+    "dockerEvidence": "deploy/rc5-validation/docker-smoke.txt",
+    "sourcePackageVerification": "PASS"
+  },
+  "mobile": {
+    "mobileBuildInputCommit": "958b06dd0ac2b994351e2aec7b922b0daa65daae",
+    "mobileBuildInputsUnchangedInSourceCommit": true,
+    "apiBaseUrl": "https://tamredy.dardus.com.sy/api",
+    "appEnv": "production",
+    "demoMode": false,
+    "transport": "HTTPS API; Socket.IO negotiates secure WebSocket on the HTTPS origin",
+    "productionHttpsEmbeddedInAllAndroidBinaries": true,
+    "signingType": "debug-signed-review",
+    "android": {
+      "patient": {
+        "status": "VERIFIED_REVIEW_BUILD",
+        "versionName": "3.1.0-rc.5",
+        "versionCode": 9,
+        "signingType": "debug-signed-review",
+        "applicationId": "com.tamreedy.patient",
+        "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
+        "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
+        "manifestPermissions": [
+          "android.permission.INTERNET",
+          "android.permission.ACCESS_FINE_LOCATION",
+          "android.permission.ACCESS_COARSE_LOCATION",
+          "android.permission.POST_NOTIFICATIONS",
+          "android.permission.WAKE_LOCK",
+          "android.permission.VIBRATE",
+          "android.permission.USE_FULL_SCREEN_INTENT",
+          "android.permission.RECEIVE_BOOT_COMPLETED",
+          "android.permission.RECORD_AUDIO",
+          "android.permission.MODIFY_AUDIO_SETTINGS",
+          "android.permission.BLUETOOTH_CONNECT",
+          "android.permission.ACCESS_NETWORK_STATE",
+          "com.google.android.c2dm.permission.RECEIVE",
+          "com.google.android.gms.permission.AD_ID",
+          "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+          "android.permission.ACCESS_ADSERVICES_AD_ID",
+          "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+          "com.tamreedy.patient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          "android.permission.BLUETOOTH"
+        ],
+        "artifacts": [
+          {
+            "name": "tamreedy-patient-3.1.0-rc.5-debug-signed-review.apk",
+            "size": 100441453,
+            "sha256": "c81c0de282acbeb537aadfe1ed881ceab1b60b334e1b1ea5e25061ef1f0c0256",
+            "path": "mobile/tamreedy-patient-3.1.0-rc.5-debug-signed-review.apk"
+          },
+          {
+            "name": "tamreedy-patient-3.1.0-rc.5-debug-signed-review.aab",
+            "size": 81071087,
+            "sha256": "92e9582ac8dd487fa369ec97de24a13230e1a71ecb47a5f5b646168b92987175",
+            "path": "mobile/tamreedy-patient-3.1.0-rc.5-debug-signed-review.aab"
+          }
+        ]
+      },
+      "nurse": {
+        "status": "VERIFIED_REVIEW_BUILD",
+        "versionName": "3.1.0-rc.5",
+        "versionCode": 9,
+        "signingType": "debug-signed-review",
+        "applicationId": "com.tamreedy.nurse",
+        "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
+        "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
+        "manifestPermissions": [
+          "android.permission.INTERNET",
+          "android.permission.ACCESS_FINE_LOCATION",
+          "android.permission.ACCESS_COARSE_LOCATION",
+          "android.permission.POST_NOTIFICATIONS",
+          "android.permission.FOREGROUND_SERVICE",
+          "android.permission.FOREGROUND_SERVICE_LOCATION",
+          "android.permission.WAKE_LOCK",
+          "android.permission.VIBRATE",
+          "android.permission.USE_FULL_SCREEN_INTENT",
+          "android.permission.RECEIVE_BOOT_COMPLETED",
+          "android.permission.RECORD_AUDIO",
+          "android.permission.MODIFY_AUDIO_SETTINGS",
+          "android.permission.BLUETOOTH_CONNECT",
+          "android.permission.ACCESS_NETWORK_STATE",
+          "com.google.android.c2dm.permission.RECEIVE",
+          "com.google.android.gms.permission.AD_ID",
+          "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+          "android.permission.ACCESS_ADSERVICES_AD_ID",
+          "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+          "com.tamreedy.nurse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          "android.permission.BLUETOOTH"
+        ],
+        "artifacts": [
+          {
+            "name": "tamreedy-nurse-3.1.0-rc.5-debug-signed-review.apk",
+            "size": 99490577,
+            "sha256": "63c2b92d72fa8953ae69723e06ccdfe0baadd58ed7746c3b1aa4d3fc1c2ec34a",
+            "path": "mobile/tamreedy-nurse-3.1.0-rc.5-debug-signed-review.apk"
+          },
+          {
+            "name": "tamreedy-nurse-3.1.0-rc.5-debug-signed-review.aab",
+            "size": 80288966,
+            "sha256": "829688f4295a75cc385cb401422f6ba25224a95909abe03499a5d08749270661",
+            "path": "mobile/tamreedy-nurse-3.1.0-rc.5-debug-signed-review.aab"
+          }
+        ]
+      }
+    },
+    "iosBuild": "NOT_RUN",
+    "realFirebase": "BLOCKED",
+    "realWebRtcAudio": "BLOCKED"
+  },
   "remainingBlockers": [
-    "Independent Staging acceptance with actual FCM delivery and two WebRTC peers including TURN relay, background calls, ICE restart and network change.",
-    "The mixed load run recorded rate-limited GPS and exceeded the Level B acceptance P95 objective; repeat on representative multi-client Staging before commercial acceptance.",
-    "Approved Android release credentials and the verified next store version code for each app; available builds use a review certificate.",
-    "Commercial deployment requires the owner's maintenance window, production configuration and an independent sign-off."
+    "The performance gate remains failed. B accept P95 397.878 ms >= 300 ms",
+    "Store signing credentials were unavailable. Any Android output uses the local Debug signing certificate for engineering review.",
+    "No Android phones were available through ADB. End-to-end Firebase notifications, GPS, cross-network WebRTC audio, TURN relay, ICE recovery, and lock-screen behavior are blocked.",
+    "Independent review has not been performed. Additional item-specific checks are listed in RC5_FIX_MATRIX.json."
   ],
-  "deferredTests": [
-    "Real device Firebase delivery",
-    "WebRTC media, TURN/ICE and device background calls",
-    "iOS build and signing",
-    "Real multi-replica API under representative load"
-  ]
+  "realDeviceGate": {
+    "status": "BLOCKED",
+    "adbDevices": 0,
+    "fcm": "BLOCKED",
+    "turn": "BLOCKED",
+    "crossNetworkAudio": "BLOCKED",
+    "iceRestart": "BLOCKED"
+  }
 }
