@@ -318,6 +318,7 @@ class TypedCareRequest {
   final double? patientLat;
   final double? patientLng;
   final double? nurseLat;
+  final bool hasLocationSnapshot;
   final double? nurseLng;
   final List<TypedCareRequestItem> items;
   final List<String> allowedActions;
@@ -353,6 +354,7 @@ class TypedCareRequest {
     this.patientLat,
     this.patientLng,
     this.nurseLat,
+    this.hasLocationSnapshot = false,
     this.nurseLng,
     this.items = const [],
     this.allowedActions = const [],
@@ -421,8 +423,11 @@ class TypedCareRequest {
       searchExpiresAt: incoming.searchExpiresAt ?? searchExpiresAt,
       patientLat: incoming.patientLat ?? patientLat,
       patientLng: incoming.patientLng ?? patientLng,
-      nurseLat: incoming.nurseLat ?? nurseLat,
-      nurseLng: incoming.nurseLng ?? nurseLng,
+      nurseLat: incoming.status != 'EN_ROUTE' && incoming.status.isNotEmpty
+          ? null : incoming.hasLocationSnapshot ? incoming.nurseLat : nurseLat,
+      nurseLng: incoming.status != 'EN_ROUTE' && incoming.status.isNotEmpty
+          ? null : incoming.hasLocationSnapshot ? incoming.nurseLng : nurseLng,
+      hasLocationSnapshot: incoming.hasLocationSnapshot || hasLocationSnapshot,
       items: (incoming.items.isNotEmpty && incomingWinsDetail)
           ? incoming.items
           : (items.isNotEmpty ? items : incoming.items),
@@ -473,6 +478,7 @@ class TypedCareRequest {
       searchExpiresAt: DateTime.tryParse('${j['search_expires_at'] ?? ''}'),
       patientLat: double.tryParse('${j['patient_lat'] ?? ''}'),
       patientLng: double.tryParse('${j['patient_lng'] ?? ''}'),
+      hasLocationSnapshot: j.containsKey('locationFreshness') || j.containsKey('location_freshness'),
       nurseLat: double.tryParse('${j['nurse_lat'] ?? ''}'),
       nurseLng: double.tryParse('${j['nurse_lng'] ?? ''}'),
       items: parsedItems,

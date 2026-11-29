@@ -95,7 +95,7 @@ class TrackingStore extends ChangeNotifier {
       final lat = double.tryParse('${ev.payload['latitude'] ?? ''}');
       final lng = double.tryParse('${ev.payload['longitude'] ?? ''}');
       final capturedAt = DateTime.tryParse('${ev.payload['capturedAt'] ?? ''}');
-      if (lat == null || lng == null || capturedAt == null) return;
+      if (status != 'EN_ROUTE' || lat == null || lng == null || capturedAt == null) return;
       if (DateTime.now().difference(capturedAt.toLocal()) > const Duration(seconds: 120)) {
         return;
       }
@@ -138,10 +138,12 @@ class TrackingStore extends ChangeNotifier {
     final cancelToken = CancelToken();
     _refreshCancelToken = cancelToken;
     final future = _doRefresh(silent: silent, cancelToken: cancelToken);
-    _refreshInFlight = future.whenComplete(() {
-      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    late final Future<void> tracked;
+    tracked = future.whenComplete(() {
+      if (identical(_refreshInFlight, tracked)) _refreshInFlight = null;
     });
-    return _refreshInFlight!;
+    _refreshInFlight = tracked;
+    return tracked;
   }
 
   Future<void> _doRefresh({required bool silent, required CancelToken cancelToken}) async {
@@ -180,7 +182,12 @@ class TrackingStore extends ChangeNotifier {
 
       final nLat = double.tryParse('${d['nurse_lat'] ?? ''}');
       final nLng = double.tryParse('${d['nurse_lng'] ?? ''}');
-      if (nLat != null && nLng != null) nursePos = LatLng(nLat, nLng);
+      nursePos = status=='EN_ROUTE' && nLat!=null && nLng!=null ? LatLng(nLat,nLng) : null;
+      if (nursePos==null && status!='EN_ROUTE') {
+        _locationSessionId=null;
+        _lastSequence=-1;
+        _lastLocationCapturedAt=null;
+      }
 
       if (status == 'EN_ROUTE' && nursePos != null) {
         await _loadRoute();

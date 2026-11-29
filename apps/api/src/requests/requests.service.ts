@@ -14,7 +14,7 @@ import { PricingCompositionService } from '../pricing/pricing-composition.servic
 
 import { saveSchedule, validateAppointment, verifyScheduledSafety } from '../scheduling/scheduling.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
-import { LiveLocationReadService } from '../live-location/live-location-read.service.js';
+import { LiveLocationReadService, patientTrackingLocation } from '../live-location/live-location-read.service.js';
 
 @Injectable()
 export class RequestsService {
@@ -326,43 +326,16 @@ export class RequestsService {
   async track(userId:string, requestId:string) {
     const r=await this.db.query(`SELECT a.nurse_id,cr.id,cr.status,cr.version,cr.booking_mode,cr.clinical_approval_status,
       cr.search_max_location_seconds,cr.search_max_accuracy_meters,
-      ST_Y(cr.location::geometry) AS patient_lat,ST_X(cr.location::geometry) AS patient_lng,
-      CASE WHEN cr.status='EN_ROUTE' AND least(nl.captured_at,nl.received_at) > now() - coalesce(cr.search_max_location_seconds,120)*interval '1 second' AND nl.accuracy_m<=coalesce(cr.search_max_accuracy_meters,100) THEN ST_Y(nl.location::geometry) END AS nurse_lat,
-      CASE WHEN cr.status='EN_ROUTE' AND least(nl.captured_at,nl.received_at) > now() - coalesce(cr.search_max_location_seconds,120)*interval '1 second' AND nl.accuracy_m<=coalesce(cr.search_max_accuracy_meters,100) THEN ST_X(nl.location::geometry) END AS nurse_lng,
-      CASE WHEN cr.status='EN_ROUTE' THEN nl.recorded_at END AS location_at,
-      nl.captured_at AS location_captured_at,nl.received_at AS location_received_at,
-      nl.accuracy_m AS location_accuracy_m,nl.session_id AS location_session_id
+      ST_Y(cr.location::geometry) AS patient_lat,ST_X(cr.location::geometry) AS patient_lng
       FROM care_requests cr LEFT JOIN request_assignments a ON a.request_id=cr.id AND a.status='ACTIVE'
-      LEFT JOIN nurse_locations nl ON nl.nurse_id=a.nurse_id
       WHERE cr.id=$1 AND cr.requester_user_id=$2`,[requestId,userId]);
     if(!r.rowCount) missing();
     const { nurse_id: nurseId, search_max_location_seconds: maxLocAgeSec, search_max_accuracy_meters:maxAccuracy, ...row } = r.rows[0];
-    row.location_freshness='unavailable';
-    row.location_source=null;
-    if (nurseId && row.status==='EN_ROUTE' && this.liveLocationRead) {
-      // Clearing first prevents a Redis read failure from silently revealing a stale checkpoint.
-      row.nurse_lat=null;row.nurse_lng=null;row.location_at=null;
-      const liveLoc=await this.liveLocationRead.getNurseLocation(nurseId).catch(()=>null);
-      if (liveLoc) {
-        row.location_captured_at=liveLoc.capturedAt;
-        row.location_received_at=liveLoc.recordedAt;
-        row.location_accuracy_m=liveLoc.accuracyMeters;
-        row.location_session_id=liveLoc.sessionId;
-        row.location_source=liveLoc.source;
-        const fresh=Date.now()-Math.min(liveLoc.capturedAt.getTime(),liveLoc.recordedAt.getTime())
-          <=Number(maxLocAgeSec??120)*1000 && liveLoc.accuracyMeters<=Number(maxAccuracy??100);
-        row.location_freshness=fresh?'fresh':'stale';
-        if (fresh) {row.nurse_lat=liveLoc.latitude;row.nurse_lng=liveLoc.longitude;row.location_at=liveLoc.recordedAt;}
-      }
-    } else if (row.status==='EN_ROUTE') {
-      row.location_source='postgres';
-      row.location_freshness=row.nurse_lat!=null?'fresh':'stale';
-    } else {
-      row.location_captured_at=null;row.location_received_at=null;row.location_accuracy_m=null;row.location_session_id=null;
-    }
-    Object.assign(row,{locationCapturedAt:row.location_captured_at,locationReceivedAt:row.location_received_at,
-      locationAccuracy:row.location_accuracy_m,locationFreshness:row.location_freshness,
-      locationSource:row.location_source,locationSessionId:row.location_session_id});
+    const location=nurseId && row.status==='EN_ROUTE' ? await this.liveLocationRead?.getNurseLocation(nurseId).catch(error=>{
+      if (error instanceof ServiceUnavailableException) return null;
+      throw error;
+    }) : null;
+    Object.assign(row,patientTrackingLocation(location,Number(maxLocAgeSec??120),Number(maxAccuracy??100)));
     // "Top nurse" badge shown to the patient (marketing feature, switched on/off from the dashboard).
     let badge: { badge: boolean; rating: number; reviews: number } | null = null;
     if (nurseId) {

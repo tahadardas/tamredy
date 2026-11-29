@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { LiveLocationReadService, patientTrackingLocation } from '../live-location/live-location-read.service.js';
+import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { missing } from '../common/errors.js';
 
@@ -9,7 +10,7 @@ const PATIENT_RECOVERABLE_STATUSES = [
 
 @Injectable()
 export class RequestRecoveryService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly db: DbService, @Optional() private readonly locations?:LiveLocationReadService) {}
 
   async patientState(patientUserId: string) {
     const active = await this.db.query(`
@@ -24,10 +25,7 @@ export class RequestRecoveryService {
         a.id AS assignment_id, a.nurse_id,
         CASE WHEN cr.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE') THEN u.display_name END AS nurse_name,
         NULL::text AS nurse_phone,
-        CASE WHEN cr.status='EN_ROUTE' AND nl.recorded_at>statement_timestamp()-coalesce(cr.search_max_location_seconds,120)*interval '1 second'
-          THEN ST_Y(nl.location::geometry) END AS nurse_lat,
-        CASE WHEN cr.status='EN_ROUTE' AND nl.recorded_at>statement_timestamp()-coalesce(cr.search_max_location_seconds,120)*interval '1 second'
-          THEN ST_X(nl.location::geometry) END AS nurse_lng,
+        a.status AS assignment_status, cr.search_max_location_seconds, cr.search_max_accuracy_meters,
         (SELECT count(*)::int FROM marketplace_proposals mp
           WHERE mp.request_id=cr.id AND mp.status='PENDING' AND mp.expires_at>statement_timestamp())
           AS active_proposals_count,
@@ -45,7 +43,6 @@ export class RequestRecoveryService {
       LEFT JOIN request_assignments a ON a.request_id=cr.id AND a.status IN ('RESERVED','ACTIVE')
       LEFT JOIN nurses n ON n.id=a.nurse_id
       LEFT JOIN users u ON u.id=n.user_id
-      LEFT JOIN nurse_locations nl ON nl.nurse_id=a.nurse_id
       WHERE cr.requester_user_id=$1 AND cr.status=ANY($2::text[])
       ORDER BY coalesce(sv.appointment_at,cr.created_at),cr.id
     `, [patientUserId, [...PATIENT_RECOVERABLE_STATUSES]]);
@@ -72,10 +69,19 @@ export class RequestRecoveryService {
       ORDER BY v.completed_at DESC LIMIT 20
     `, [patientUserId]);
 
+    const locations=await this.locations?.getNurseLocations(active.rows
+      .filter(row=>row.status==='EN_ROUTE' && row.assignment_status==='ACTIVE').map(row=>String(row.nurse_id))).catch(error=>{
+      if (error instanceof ServiceUnavailableException) return null;
+      throw error;
+    });
+    const requests=active.rows.map(({search_max_location_seconds:maxAge,search_max_accuracy_meters:maxAccuracy,...row})=>({
+      ...row,...patientTrackingLocation(row.status==='EN_ROUTE' && row.assignment_status==='ACTIVE'
+        ? locations?.get(row.nurse_id):null,Number(maxAge??120),Number(maxAccuracy??100)),
+    }));
     return {
       hasActive: active.rows.length > 0,
-      request: active.rows[0] ?? null,
-      requests: active.rows,
+      request: requests[0] ?? null,
+      requests,
       unpaidInvoices: unpaid.rows,
       pendingReviews: pendingReviews.rows,
       serverTime: new Date().toISOString(),
