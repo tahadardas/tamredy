@@ -1,8 +1,12 @@
 import type { PoolClient } from 'pg';
 
+interface ClosureCounts {
+  requests:number; assignments:number; safety:number; invoices:number; holds:number; legacy:number; positions:number;
+}
+
 export class AccountClosureEligibilityService {
   async inspect(client: PoolClient, userId: string, nurseId?: string) {
-    const {rows:[counts]} = await client.query<Record<string,number>>(`
+    const {rows:[counts]} = await client.query<ClosureCounts>(`
       WITH related_requests AS (
         SELECT r.id,r.status FROM care_requests r WHERE r.requester_user_id=$1
           OR EXISTS (SELECT 1 FROM request_assignments a WHERE a.request_id=r.id AND a.nurse_id=$2)
@@ -43,6 +47,7 @@ export class AccountClosureEligibilityService {
           SELECT a.currency_code FROM nurse_financial_currency_accounts a
             CROSS JOIN LATERAL nurse_uncovered_commission(a.id) x WHERE a.nurse_id=$2 AND x.outstanding>0
         ) positions) AS positions`,[userId,nurseId??null]);
+    if (!counts) throw new Error('Account closure decision unavailable');
     const reasons = [
       counts.requests && 'PENDING_REQUESTS',
       counts.assignments && 'PENDING_ASSIGNMENTS',

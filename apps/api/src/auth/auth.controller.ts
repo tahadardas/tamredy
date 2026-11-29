@@ -30,8 +30,7 @@ class LogoutDto {
   @IsOptional() @IsString() @MaxLength(100) deviceId?: string;
 }
 
-/** Public endpoints (no AuthGuard). Per-phone limits live in the service;
- *  add an IP-level throttler at the gateway before exposing publicly. */
+/** Public endpoints protected by the global rate limit and account-level auth policy. */
 @Controller('v1/auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}

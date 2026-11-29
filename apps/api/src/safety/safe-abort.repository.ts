@@ -9,7 +9,7 @@ export class SafeAbortRepository {
   constructor(
     private readonly db: DbService,
     private readonly reservations: FinancialReservationsService = new FinancialReservationsService(),
-    private readonly workStatus = new NurseWorkStatusDerivationService(),
+    private readonly workStatus: NurseWorkStatusDerivationService = new NurseWorkStatusDerivationService(),
   ) {}
 
   transaction<T>(work: (client: PoolClient) => Promise<T>) {

@@ -1,5 +1,4 @@
 import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestjs/common';
-import type { Request, Response } from 'express';
 import { RequestIdentityService, type AuthRequest } from '../auth/request-identity.service.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { RateLimitException, RateLimitPolicyService, type RateOperation } from './rate-limit-policy.service.js';
@@ -9,7 +8,20 @@ const authOperations = new Map<string,RateOperation>([
   ['/v1/auth/otp/verify','AUTH_OTP_VERIFY'],['/v1/auth/refresh','AUTH_REFRESH'],
 ]);
 
-function operationFor(request: Request): RateOperation {
+interface HttpRequest extends AuthRequest {
+  path:string;
+  method:string;
+  ip?:string;
+  socket:{remoteAddress?:string};
+  body?:Record<string,unknown>;
+  is(contentType:string): string|false|null;
+}
+
+interface HttpResponse {
+  setHeader(name:string,value:string):void;
+}
+
+function operationFor(request: HttpRequest): RateOperation {
   const path=request.path.toLowerCase().replace(/\/+$/,'');
   const credential=authOperations.get(path);
   if (request.method==='POST' && credential) return credential;
@@ -30,8 +42,8 @@ export class AuthenticatedRateLimitGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType()!=='http') return true;
-    const req=context.switchToHttp().getRequest<Request & AuthRequest>();
-    const res=context.switchToHttp().getResponse<Response>();
+    const req=context.switchToHttp().getRequest<HttpRequest>();
+    const res=context.switchToHttp().getResponse<HttpResponse>();
     const operation=operationFor(req);
     const ip=req.ip ?? req.socket.remoteAddress ?? 'unknown';
     const started=performance.now();

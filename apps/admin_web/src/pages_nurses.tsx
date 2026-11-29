@@ -183,7 +183,7 @@ export function Nurses({live}: {live: Live}) {
     try { const p = new URLSearchParams(); if (q) p.set('q', q); if (status) p.set('status', status); if (gov) p.set('governorate', gov); if (areaF) p.set('area', areaF); setItems((await getJson(`/v1/admin/nurses/manage?${p}`)).items); setErr(''); } catch (e) { setErr((e as Error).message); }
   }, [q, status, gov, areaF]);
   useEffect(() => { const t = window.setTimeout(() => void load(), 250); return () => window.clearTimeout(t); }, [load, live.token]);
-  const act = (f: () => Promise<unknown>) => f().then(load).catch(() => undefined);
+  const act = (f: () => Promise<unknown>) => f().then(load).catch(e => setErr((e as Error).message));
   return <Panel title="إدارة الممرضين">
     <div className="toolbar">
       <input placeholder="بحث بالاسم أو الهاتف أو الرقم" value={q} onChange={e => setQ(e.target.value)}/>
@@ -200,7 +200,10 @@ export function Nurses({live}: {live: Live}) {
       <span className="acts" key="a"><button className="pill" onClick={() => setOpen(n.id)}>فتح</button>
         <button className="pill" onClick={() => act(() => sendJson('POST', `/v1/admin/nurses/${n.id}/status`, {status: n.account_status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'}))}>{n.account_status === 'ACTIVE' ? 'إيقاف' : 'تفعيل'}</button>
         <button className="pill" onClick={() => { if (confirm(`استعادة كلمة المرور للممرض ${n.display_name}؟ تحقق أولًا من هوية صاحب الحساب. تصدر كلمة مؤقتة صالحة 30 دقيقة وتنتهي الجلسات الحالية.`)) void sendJson('POST', `/v1/admin/nurses/${n.id}/reset-password`).then(r => setSecret({pw: r.temporaryPassword})).catch(() => undefined); }}>استعادة كلمة المرور</button>
-        <button className="pill danger" onClick={() => { if (confirm(`حذف الممرض ${n.display_name}؟ تبقى سجلاته المالية والزيارات محفوظة، ولا يستطيع الدخول بعد ذلك.`)) act(() => sendJson('DELETE', `/v1/admin/nurses/${n.id}/profile`)); }}>حذف</button></span>])}/>}
+        <button className="pill danger" onClick={() => { if (confirm(`حذف الممرض ${n.display_name}؟ تبقى سجلاته المالية والزيارات محفوظة، ولا يستطيع الدخول بعد ذلك.`)) act(async () => {
+          const result=await sendJson('DELETE', `/v1/admin/nurses/${n.id}/profile`);
+          if (result.closurePending) toast.ok('طُلب إغلاق الحساب. راجع الزيارات والتسويات المفتوحة ثم أعد محاولة الإغلاق.');
+        }); }}>حذف</button></span>])}/>}
     {items && !items.length && <p className="hint">لا ممرضين مطابقين.</p>}
     {adding && <Modal title="إضافة كادر تمريضي جديد" onClose={() => setAdding(false)} maxWidth="840px">
       <NurseForm isNew initial={empty} onCancel={() => setAdding(false)} onSave={async (b, x) => {

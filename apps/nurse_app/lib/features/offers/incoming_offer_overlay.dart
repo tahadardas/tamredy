@@ -205,7 +205,7 @@ class _IncomingOfferOverlayState extends State<IncomingOfferOverlay> {
                         ),
                       ),
                     ],
-                    if (offerStore.error != null) ...[
+                    if (offerStore.error != null || offerStore.refreshError != null) ...[
                       const SizedBox(height: 10),
                       Text(
                         offerStore.error!,

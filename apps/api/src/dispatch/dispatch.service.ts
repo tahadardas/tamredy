@@ -25,8 +25,8 @@ export class DispatchService {
     private readonly fees: FeesService,
     private readonly routes: RoutesService,
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
-    @Optional() private readonly workStatus = new NurseWorkStatusDerivationService(liveLocationRead),
-    @Optional() private readonly metrics = new OperationalMetricsService(),
+    @Optional() private readonly workStatus: NurseWorkStatusDerivationService = new NurseWorkStatusDerivationService(liveLocationRead),
+    @Optional() private readonly metrics: OperationalMetricsService = new OperationalMetricsService(),
   ) {}
 
   async offersForUser(userId: string, after: string|null=null, limit=20) {
@@ -282,7 +282,7 @@ export class DispatchService {
         if (!eligibility.eligible) conflict(eligibility.reasons[0]?.code ?? 'NURSE_NOT_ELIGIBLE');
       }
       if (action === 'depart') {
-        if (request.booking_mode==='SCHEDULED' && estimate?.requestId===requestId && estimate.location) {
+        if (request.booking_mode==='SCHEDULED' && estimate && estimate.requestId===requestId && estimate.location) {
           await snapshotTravelDistance(c,requestId,estimate.location,request.version);
         }
         const duration = estimate?.duration ?? null;

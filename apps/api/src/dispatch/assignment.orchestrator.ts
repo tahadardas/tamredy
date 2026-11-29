@@ -44,7 +44,7 @@ export interface AssignmentOutcome {
 export class AssignmentOrchestrator {
   constructor(
     private readonly eligibility: NurseEligibilityEngine,
-    @Optional() private readonly metrics = new OperationalMetricsService(),
+    @Optional() private readonly metrics: OperationalMetricsService = new OperationalMetricsService(),
   ) {}
 
   async assignLocked(client: PoolClient, input: AssignInput): Promise<AssignmentOutcome> {

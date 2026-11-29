@@ -90,8 +90,8 @@ export class NurseMeController {
     requireRole(r.user!, 'NURSE');
     const n = await this.db.query(`SELECT n.id, n.verified, n.availability_intent, n.work_status, n.last_heartbeat_at,
         EXTRACT(EPOCH FROM (now() - n.last_heartbeat_at))::int AS heartbeat_age_s,
-        n.id AS nurse_id
-      FROM nurses n
+        n.id AS nurse_id,u.closure_requested_at
+      FROM nurses n JOIN users u ON u.id=n.user_id
       WHERE n.user_id = $1`, [r.user!.id]);
     if (!n.rowCount) missing();
     const row = n.rows[0];
@@ -138,6 +138,9 @@ export class NurseMeController {
 
     if (hasActiveAssignment || ['RESERVED', 'EN_ROUTE', 'ARRIVED', 'IN_SERVICE'].includes(row.work_status)) {
       calculatedStatus = 'BUSY';
+    } else if (row.closure_requested_at) {
+      calculatedStatus = 'ACCOUNT_CLOSURE_PENDING';
+      unmet.push('طلب إغلاق الحساب قيد المعالجة.');
     } else if (!row.verified) {
       calculatedStatus = 'VERIFICATION_REQUIRED';
       unmet.push('الحساب بانتظار الاعتماد الإداري النهائي');
@@ -170,6 +173,8 @@ export class NurseMeController {
     } else if (!isHeartbeatFresh) {
       calculatedStatus = 'CONNECTION_LOST';
       unmet.push('الاتصال بالخادم غير مستقر أو انقطع نبض الاتصال');
+    } else if (row.work_status !== 'AVAILABLE') {
+      calculatedStatus = 'OFFLINE';
     }
 
     const requestEligibility=requestId && this.eligibility ? await this.eligibility.evaluate(nurseId,requestId,{context:'OFFER'}) : null;
@@ -182,6 +187,7 @@ export class NurseMeController {
     const eligibilityReasonCodes = [...new Set([
       ...(requestEligibility?.reasons.map(reason => reason.code) ?? generalReasonCodes),
       ...financialAccount.reasonCodes,
+      ...(row.closure_requested_at?['ACCOUNT_CLOSURE_PENDING']:[]),
       ...(locationReason?[locationReason]:[]),
     ])];
     const canReceiveOffers = eligibilityReasonCodes.length===0 && calculatedStatus === 'READY';

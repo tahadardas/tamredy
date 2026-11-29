@@ -88,10 +88,13 @@ export function Accounts({live}: {live: Live}) {
       <button className="pill" disabled={!more || working} onClick={() => setPage(n => n + 1)}>التالي</button>
     </div>}
     {deleting && <Modal title={`حذف حساب ${deleting.display_name ?? deleting.phone_e164}`} onClose={() => {if (!working) setDeleting(null);}}>
-      <p>سيُغلق الحساب وتنتهي جلساته ويُحرّر رقم الهاتف. يبقى سجل الطلبات والتدقيق محفوظًا.</p>
+      <p>يُغلق الحساب وتنتهي جلساته بعد معالجة الزيارات والتسويات القائمة. يبقى سجل الطلبات والتدقيق محفوظًا.</p>
       {err && <p className="err" role="alert">{err}</p>}
       <button className="pill danger" disabled={working} onClick={() => void act(
-        () => sendJson('DELETE', `/v1/admin/users/${deleting.id}`), () => setDeleting(null),
+        () => sendJson('DELETE', `/v1/admin/users/${deleting.id}`), result => {
+          if (result.closurePending) toast.ok('طُلب إغلاق الحساب. راجع الزيارات والتسويات المفتوحة ثم أعد محاولة الإغلاق.');
+          setDeleting(null);
+        },
       )}>تأكيد الحذف</button>
     </Modal>}
     {adding && <NewAccount onClose={() => setAdding(false)} onDone={pw => { setAdding(false); setSecret(pw); void load(); }}/>}

@@ -166,7 +166,7 @@ async function executeCancellation(
   await client.query(`UPDATE marketplace_proposals
     SET status='INVALIDATED',invalidated_at=$2,updated_at=$2,invalidation_reason='REQUEST_CANCELLED'
     WHERE request_id=$1 AND status='PENDING'`, [requestId, snapshot.cancelled_at]);
-  await new FinancialReservationsService().releaseForRequest(client, requestId, releaseReason, userId);
+  await new FinancialReservationsService().releaseForRequest(client, requestId, administrative?'ADMIN_RESOLUTION':'PATIENT_CANCELLED', userId);
   if (assignment) {
     const pause=request.status==='EN_ROUTE' && (await client.query(
       "SELECT value->>'pauseAfterTravelCancellation' = 'true' AS enabled FROM app_settings WHERE key='dispatch'",

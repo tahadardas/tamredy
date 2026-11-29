@@ -1,13 +1,13 @@
 /** Shared Redis/PostGIS reader used by the API and dispatch worker. */
 export function decodeRedisLocation(value) {
-  if (!value.capturedAtEpochMs || !value.receivedAtEpochMs || !value.sessionId) return null;
+  if (!value?.sessionId || !value.latitude || !value.longitude) return null;
   const location = {
     latitude:Number(value.latitude),longitude:Number(value.longitude),
-    accuracyMeters:Number(value.accuracyMeters),capturedAt:new Date(Number(value.capturedAtEpochMs)),
+    accuracyMeters:value.accuracyMeters?.trim()?Number(value.accuracyMeters):NaN,capturedAt:new Date(Number(value.capturedAtEpochMs)),
     recordedAt:new Date(Number(value.receivedAtEpochMs)),sequenceNumber:Number(value.sequenceNumber),
     sessionId:value.sessionId,source:'redis',
   };
-  return validLocation(location,Infinity,Infinity) ? location : null;
+  return location;
 }
 export function locationRejection(value,maxAgeSeconds=120,maxAccuracyMeters=100,now=Date.now()) {
   if (!value || !Number.isFinite(value.latitude) || Math.abs(value.latitude)>90 ||
@@ -44,7 +44,11 @@ export async function readLiveLocation({nurseId,redis,db,redisEnabled,allowPostg
     sequenceNumber:row.sequence_number==null?null:Number(row.sequence_number),sessionId:row.session_id??null,source:'postgres'};
 }
 export function locationPolicyPayload(location) {
-  return location ? {latitude:location.latitude,longitude:location.longitude,
-    accuracyMeters:location.accuracyMeters,capturedAt:location.capturedAt.toISOString(),
-    receivedAt:location.recordedAt.toISOString(),sessionId:location.sessionId} : {unavailable:true};
+  const time=date=>Number.isFinite(date.getTime())?date.toISOString():null;
+  return location && Number.isFinite(location.latitude) && Math.abs(location.latitude)<=90 &&
+    Number.isFinite(location.longitude) && Math.abs(location.longitude)<=180
+    ? {latitude:location.latitude,longitude:location.longitude,
+      accuracyMeters:Number.isFinite(location.accuracyMeters)?location.accuracyMeters:null,
+      capturedAt:time(location.capturedAt),receivedAt:time(location.recordedAt),sessionId:location.sessionId}
+    : {unavailable:true};
 }

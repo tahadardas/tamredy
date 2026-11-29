@@ -27,7 +27,7 @@ export class RequestsService {
     private readonly pricingComposition: PricingCompositionService = new PricingCompositionService(promos, fees, autos),
     @Optional() private readonly liveLocationRead?: LiveLocationReadService,
     @Optional() private readonly capabilities: FeatureCapabilitiesService = new FeatureCapabilitiesService(db),
-    private readonly workStatus = new NurseWorkStatusDerivationService(),
+    private readonly workStatus: NurseWorkStatusDerivationService = new NurseWorkStatusDerivationService(),
   ) {}
   async create(userId: string, dto: CreateRequestDto, key: string) {
     if (!key || key.length > 128) invalid('Idempotency-Key required, maximum 128 chars');
@@ -36,7 +36,6 @@ export class RequestsService {
     return this.db.transaction(async client => {
       const owner = (await client.query("SELECT status,closure_requested_at FROM users WHERE id=$1 FOR SHARE", [userId])).rows[0];
       if (owner?.status!=='ACTIVE') forbidden();
-      if (owner.closure_requested_at) conflict('ACCOUNT_CLOSURE_PENDING');
       await client.query(`INSERT INTO request_create_keys(user_id,key,request_hash) VALUES($1,$2,$3)
         ON CONFLICT (user_id,key) DO NOTHING`, [userId,key,digest]);
       const k = await client.query('SELECT * FROM request_create_keys WHERE user_id=$1 AND key=$2 FOR UPDATE',[userId,key]);
@@ -52,6 +51,7 @@ export class RequestsService {
           replayed: true,
         };
       }
+      if (owner.closure_requested_at) conflict('ACCOUNT_CLOSURE_PENDING');
       const appointment = validateAppointment(dto.scheduledAt);
       if (dto.bookingMode === 'SCHEDULED' && !appointment) invalid('SCHEDULED_TIME_REQUIRED');
       if (dto.bookingMode !== undefined && dto.bookingMode !== 'SCHEDULED' && appointment) {

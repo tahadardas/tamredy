@@ -12,7 +12,7 @@ import { requireActiveDeviceSession } from '../auth/auth.guard.js';
 import { DbService } from '../db/db.service.js';
 import { ReferenceCacheService } from '../cache/reference-cache.service.js';
 import { LiveLocationService } from '../live-location/live-location.service.js';
-import type { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
+import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 
 @WebSocketGateway({namespace:'/live', cors:{origin:(process.env.ALLOWED_ORIGINS??'http://localhost:5173').split(',')}})

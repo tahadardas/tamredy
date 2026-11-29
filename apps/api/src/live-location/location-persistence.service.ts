@@ -7,6 +7,7 @@ export interface NurseLocationContext {
   nurseId: string;
   workStatus: string;
   availabilityIntent: string;
+  hasPatientTracking: boolean;
 }
 
 @Injectable()
@@ -15,7 +16,10 @@ export class LocationPersistenceService {
 
   async context(userId: string): Promise<NurseLocationContext> {
     const result = await this.db.query(
-      `SELECT id,work_status,availability_intent FROM nurses WHERE user_id=$1`,
+       `SELECT n.id,n.work_status,n.availability_intent,
+        EXISTS (SELECT 1 FROM request_assignments a JOIN care_requests r ON r.id=a.request_id
+          WHERE a.nurse_id=n.id AND a.status='ACTIVE' AND r.status='EN_ROUTE') AS has_patient_tracking
+      FROM nurses n WHERE n.user_id=$1`,
       [userId],
     );
     if (!result.rowCount) throw new NotFoundException({ code: 'NURSE_NOT_FOUND' });
@@ -24,7 +28,8 @@ export class LocationPersistenceService {
     if ((nurse.availability_intent === 'OFFLINE' && !active) || nurse.work_status === 'SUSPENDED') {
       throw new ConflictException({ code: 'LOCATION_UPDATES_NOT_ALLOWED' });
     }
-    return { nurseId: nurse.id, workStatus: nurse.work_status, availabilityIntent: nurse.availability_intent };
+    return { nurseId: nurse.id, workStatus: nurse.work_status, availabilityIntent: nurse.availability_intent,
+      hasPatientTracking:nurse.has_patient_tracking };
   }
 
   async current(nurseId: string): Promise<PreviousLocation | null> {

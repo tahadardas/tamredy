@@ -62,6 +62,7 @@ class OfferAlarm {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
   static final _closedUntil = <String, DateTime>{};
+  static final _rungOffers = <String, DateTime>{};
   static final Set<String> _handledEventIds = <String>{};
   static final List<String> _handledOrder = <String>[];
   static bool disabledForTesting = false;
@@ -149,11 +150,18 @@ class OfferAlarm {
 
   static Future<void> show(AlarmData a) async {
     if (disabledForTesting || kIsWeb || !Platform.isAndroid) return;
+    final isOffer = a.data['eventType'] == 'offer.created';
     try {
       await init();
       final now = DateTime.now();
       _closedUntil.removeWhere((_, expires) => !expires.isAfter(now));
       if (!_ready || _closedUntil.containsKey(a.offerId)) return;
+      if (isOffer) {
+        _rungOffers.removeWhere((_, expires) => !expires.isAfter(now));
+        if (_rungOffers.containsKey(a.offerId)) return;
+        if (_rungOffers.length >= 2048) _rungOffers.remove(_rungOffers.keys.first);
+        _rungOffers[a.offerId] = now.add(const Duration(minutes: 20));
+      }
       await _plugin.show(
         a.notificationId,
         a.title,
@@ -191,6 +199,7 @@ class OfferAlarm {
         payload: jsonEncode(a.data),
       );
     } catch (e) {
+      if (isOffer) _rungOffers.remove(a.offerId);
       debugPrint('nurse alarm not shown: $e');
     }
   }

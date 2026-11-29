@@ -7,7 +7,7 @@ import { DbService } from '../db/db.service.js';
 @Injectable()
 export class AdminScheduleService {
   constructor(private readonly db: DbService,
-    private readonly workStatus = new NurseWorkStatusDerivationService()) {}
+    private readonly workStatus: NurseWorkStatusDerivationService = new NurseWorkStatusDerivationService()) {}
 
   async list(removed: boolean, page: number) {
     const visits = await this.db.query(`SELECT r.id,r.status,r.status AS "requestStatus",r.version,r.address_text,s.appointment_at,

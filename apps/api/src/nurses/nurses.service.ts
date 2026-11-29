@@ -1,3 +1,4 @@
+import { NurseWorkStatusDerivationService } from './nurse-work-status-derivation.service.js';
 import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
 import { Injectable, Optional } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
@@ -19,6 +20,7 @@ export class NursesService {
     private readonly locationAuth: AssignmentLocationAuthorizationService = new AssignmentLocationAuthorizationService(),
     @Optional() private readonly live?: LiveGateway,
     private readonly finance: NurseFinancialAccountService = new NurseFinancialAccountService(),
+    private readonly workStatus: NurseWorkStatusDerivationService = new NurseWorkStatusDerivationService(),
   ) {}
   async availability(userId: string, dto: AvailabilityDto) {
     return this.db.transaction(async c => {
@@ -64,9 +66,18 @@ export class NursesService {
   }
   async heartbeat(userId:string) {
     const result=await this.db.query(`UPDATE nurses SET last_heartbeat_at=now(),updated_at=now()
-      WHERE user_id=$1 AND availability_intent <> 'OFFLINE' RETURNING work_status`,[userId]);
+      WHERE user_id=$1 AND availability_intent <> 'OFFLINE' RETURNING id,work_status,availability_intent`,[userId]);
     if(!result.rowCount) conflict('NURSE_OFFLINE');
-    return {ok:true,workStatus:result.rows[0].work_status};
+    const nurse=result.rows[0];
+    if (nurse.work_status==='OFFLINE' && nurse.availability_intent==='AVAILABLE') {
+      return this.db.transaction(async c=>{
+        await c.query('SELECT id FROM nurses WHERE id=$1 FOR UPDATE',[nurse.id]);
+        await this.workStatus.restore(c,nurse.id);
+        const refreshed=await c.query('SELECT work_status FROM nurses WHERE id=$1',[nurse.id]);
+        return {ok:true,workStatus:refreshed.rows[0].work_status};
+      });
+    }
+    return {ok:true,workStatus:nurse.work_status};
   }
   async history(userId:string,page:PageArgs) {
     const result=await this.db.query(`SELECT a.id, a.accepted_at AS created_at,

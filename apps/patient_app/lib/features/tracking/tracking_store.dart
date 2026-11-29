@@ -99,7 +99,9 @@ class TrackingStore extends ChangeNotifier {
       final accuracy = double.tryParse('${ev.payload['accuracyMeters'] ?? ''}');
       if (status != 'EN_ROUTE' || lat == null || lng == null || capturedAt == null ||
           receivedAt == null || accuracy == null || !accuracy.isFinite || accuracy < 0 ||
-          incomingSessionId == null || incomingSessionId.isEmpty) return;
+          incomingSessionId == null || incomingSessionId.isEmpty) {
+        return;
+      }
       final now = DateTime.now();
       bool fresh(DateTime time) => !time.isBefore(now.subtract(const Duration(seconds: 120))) &&
           !time.isAfter(now.add(const Duration(seconds: 30)));

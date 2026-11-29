@@ -41,7 +41,7 @@ export class LiveLocationReadService {
     try {
       const location=await readLiveLocation({nurseId,redis:this.geo.connection,db:client??this.db,
         redisEnabled:this.geo.active,allowPostgresFallback:process.env.LOCATION_POSTGRES_FALLBACK_ENABLED==='true'});
-      return location?.sessionId ? location : null;
+      return location?.sessionId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(location.sessionId) ? location : null;
     } catch {
       throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
     }

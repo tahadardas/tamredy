@@ -66,7 +66,9 @@ export class LiveLocationService {
       }
     }
 
-    const tracking = await this.trackingAuthorization.recipient(context.nurseId, dto.assignmentId);
+    const tracking = context.hasPatientTracking || dto.assignmentId
+      ? await this.trackingAuthorization.recipient(context.nurseId,dto.assignmentId)
+      : null;
     this.metrics.increment('location_updates_total');
     return {
       accepted: true,

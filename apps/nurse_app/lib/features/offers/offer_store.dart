@@ -203,7 +203,9 @@ class OfferStore extends ChangeNotifier {
     if (!complete) {
       for (final previous in _offerQueue) {
         if (!validIds.contains(previous.offerId) && !_closedOfferIds.containsKey(previous.offerId) &&
-            previous.remainingFrom(now,serverOffset)>Duration.zero) validIncoming.add(previous);
+            previous.remainingFrom(now,serverOffset)>Duration.zero) {
+          validIncoming.add(previous);
+        }
       }
       validIncoming.sort((left,right) => left.expiresAt.compareTo(right.expiresAt));
     }

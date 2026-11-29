@@ -59,8 +59,8 @@ export class NurseEligibilityEngine {
     if (!request) return {eligible:false,reasons:[reason('NURSE_OR_REQUEST_NOT_FOUND')]};
     const proposedStart=options.proposedStart ?? (request.booking_mode==='INSTANT' ? new Date() : null);
     const proposedEnd=options.proposedEnd ?? (proposedStart ? new Date(proposedStart.getTime()+Number(request.expected_minutes??30)*60000) : null);
-    const useLocation = this.locations && ['BROWSE','OFFER','PROPOSAL','ACCEPT','ASSIGN'].includes(options.context) &&
-      request.booking_mode==='INSTANT';
+    const useLocation = this.locations && (['OFFER','START'].includes(options.context) ||
+      (request.booking_mode==='INSTANT' && ['ACCEPT','ASSIGN'].includes(options.context)));
     let snapshot:LiveLocationSnapshot|null=null;
     if (useLocation) {
       try { snapshot=await this.locations!.readForEligibility(nurseId,client); }
