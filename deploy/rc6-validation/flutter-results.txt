@@ -1,0 +1,116 @@
+=== packages/flutter_core ===
+Analyzing flutter_core...
+No issues found! (ran in 67.5s)
+00:00 +0: loading D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart
+00:00 +0: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:00 +1: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:00 +2: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:00 +3: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:00 +4: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:00 +5: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:01 +6: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroChatView renders messages, advisory, and triggers send
+00:01 +7: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroSchedulePickerSheet switches modes and captures schedule
+00:02 +8: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroSchedulePickerSheet switches modes and captures schedule
+00:02 +9: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroSchedulePickerSheet switches modes and captures schedule
+00:02 +10: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroSchedulePickerSheet switches modes and captures schedule
+00:02 +11: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroCarePlanCard renders progress and handles tap
+00:02 +12: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroFavoriteNurseCard displays nurse details and direct request button
+00:02 +13: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroBookingModePickerSheet selects mode properly
+00:02 +14: D:/Tamreedy/packages/flutter_core/test/rc2_event_ingestion_test.dart: domain, presentation and tap remain independent for [FCM, WS]
+00:02 +15: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +16: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +17: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +18: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +19: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +20: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +21: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroInstantTimeoutSheet triggers recovery actions
+00:02 +22: D:/Tamreedy/packages/flutter_core/test/aero_components_test.dart: AeroProposalCard displays nurse details and accepts proposal
+00:03 +23: D:/Tamreedy/packages/flutter_core/test/rc3_money_contract_test.dart: decimal invoice uses exact wire amounts and real currency
+00:03 +24: D:/Tamreedy/packages/flutter_core/test/rc3_money_contract_test.dart: whole-unit operational currency and required invoice currency
+00:03 +25: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer standard local format 0987080330 converts to +963987080330
+00:03 +26: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer arabic indic digits ٠٩٨٧٠٨٠٣٣٠ converts accurately
+00:03 +27: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer pasted international E.164 +963987080330 normalizes correctly
+00:03 +28: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer input with spaces, hyphens, and parentheses is sanitized
+00:03 +29: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer incomplete number is rejected
+00:03 +30: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer number not starting with 09 is rejected
+00:03 +31: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer number longer than 10 digits is rejected
+00:03 +32: D:/Tamreedy/packages/flutter_core/test/syrian_phone_normalizer_test.dart: SyrianPhoneNormalizer never generates +96309...
+00:03 +33: D:/Tamreedy/packages/flutter_core/test/tamreedy3_core_test.dart: NotificationCoordinator role & app isolation + dedupe Patient coordinator accepts PATIENT/PATIENT_APP and rejects NURSE/NURSE_APP
+00:03 +34: D:/Tamreedy/packages/flutter_core/test/tamreedy3_core_test.dart: NotificationCoordinator role & app isolation + dedupe Nurse coordinator rejects expired offers and patient events
+00:03 +35: D:/Tamreedy/packages/flutter_core/test/tamreedy3_core_test.dart: RealtimeEventBus deduplication drops duplicate eventId while forwarding distinct types
+00:03 +36: D:/Tamreedy/packages/flutter_core/test/tamreedy3_core_test.dart: ApiFailure mapping & categorization accurately categorizes status codes and offline vs server errors
+00:04 +37: D:/Tamreedy/packages/flutter_core/test/tamreedy_31_core_test.dart: TypedAssignmentSnapshot separates assignment_status from request_status (BUG-001)
+00:04 +38: D:/Tamreedy/packages/flutter_core/test/tamreedy_31_core_test.dart: TypedCareRequest mergePreferRicher retains version and richer non-empty details (BUG-004/005)
+00:04 +39: D:/Tamreedy/packages/flutter_core/test/tamreedy_31_core_test.dart: NotificationCoordinator enforces role/app/user isolation and deduplicates eventId (BUG-028/029)
+00:04 +40: D:/Tamreedy/packages/flutter_core/test/tamreedy_31_core_test.dart: ServerCapabilities and SessionInitState map runtime capability flags cleanly (BUG-046/047)
+00:04 +41: D:/Tamreedy/packages/flutter_core/test/tamreedy_31_core_test.dart: CallManager keeps phase at connecting on server CONNECTED until local ICE connects (BUG-040)
+00:04 +42: D:/Tamreedy/packages/flutter_core/test/tam_scaffold_layout_test.dart: scrollable body ends above the bottom navigation dock
+00:05 +43: All tests passed!
+=== apps/patient_app ===
+Analyzing patient_app...
+No issues found! (ran in 47.2s)
+00:00 +0: loading D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart
+00:00 +0: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: CatalogStore filters accurately with Arabic Alef/Teh-Marbuta normalization
+00:00 +1: D:/Tamreedy/apps/patient_app/test/rc2_booking_recovery_test.dart: RC2-030 request creation survives restart with the identical key and Arabic payload
+00:00 +2: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: RequestsStore partitions active, upcoming, unpaidBills, and past cleanly
+00:00 +3: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: RequestsStore partitions active, upcoming, unpaidBills, and past cleanly
+00:00 +4: D:/Tamreedy/apps/patient_app/test/rc2_booking_recovery_test.dart: RC2-030 CONFIRMED persists the result before RECONCILED removes sensitive payload
+00:00 +5: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +6: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +7: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +8: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +9: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +10: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +11: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +12: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +13: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +14: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +15: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +16: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +17: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +18: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +19: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +20: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +21: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:00 +22: D:/Tamreedy/apps/patient_app/test/patient_rebirth_test.dart: PatientShell switches 4 tabs smoothly and ServiceCatalog cart works
+00:03 +23: D:/Tamreedy/apps/patient_app/test/visual_qa_patient_test.dart: Patient Visual QA across 320, 360, 390, 430, 600, 768 widths + RTL + 2.0x scale + dark/light
+[HTTP ERROR] NET /v1/catalog/estimate [trace:tam-1795950433558-856459]: null
+[HTTP ERROR] NET /v1/requests/req-1 [trace:tam-1795950433559-792132]: null
+[HTTP ERROR] NET /v1/beneficiaries/mine [trace:tam-1795950435325-506254]: null
+[HTTP ERROR] NET /v1/patient/saved-places [trace:tam-1795950435325-046436]: null
+[HTTP ERROR] NET /v1/catalog/regions [trace:tam-1795950435325-995805]: null
+[HTTP ERROR] NET /v1/requests/scheduling [trace:tam-1795950435325-515393]: null
+[HTTP ERROR] NET /v1/catalog/estimate [trace:tam-1795950435398-719404]: null
+00:05 +24: All tests passed!
+=== apps/nurse_app ===
+Analyzing nurse_app...
+No issues found! (ran in 17.1s)
+00:00 +0: loading D:/Tamreedy/apps/nurse_app/test/alarm_test.dart
+00:00 +0: D:/Tamreedy/apps/nurse_app/test/alarm_test.dart: a new-request push becomes an alarm that lasts exactly as long as the offer
+00:00 +1: D:/Tamreedy/apps/nurse_app/test/alarm_test.dart: stale offers and normal notifications never ring
+00:00 +2: D:/Tamreedy/apps/nurse_app/test/alarm_test.dart: falls back to the TTL and is capped at one minute
+00:00 +3: D:/Tamreedy/apps/nurse_app/test/guardian_location_test.dart: foreground point survives failure and is acknowledged with its original sequence
+00:00 +4: D:/Tamreedy/apps/nurse_app/test/guardian_test.dart: silent SOS survives restart, retries the same event, and isolates accounts
+00:01 +5: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:01 +6: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:01 +7: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:01 +8: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +9: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +10: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +10: D:/Tamreedy/apps/nurse_app/test/rc2_nurse_capabilities_test.dart: late capability results cannot restore an older snapshot or previous session
+[HTTP ERROR] NET /v1/nurse/me/availability [trace:null]: session_changed
+00:02 +11: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +12: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +13: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +14: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +15: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +16: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:02 +17: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:03 +18: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:03 +19: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:03 +20: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace
+00:03 +21: D:/Tamreedy/apps/nurse_app/test/rc2_nurse_capabilities_test.dart: disabled marketplace keeps the existing visit history tab accessible
+00:03 +22: D:/Tamreedy/apps/nurse_app/test/rc2_nurse_capabilities_test.dart: disabled marketplace keeps the existing visit history tab accessible
+00:03 +23: D:/Tamreedy/apps/nurse_app/test/nurse_rebirth_test.dart: ServiceOutcomesScreen starts with NO default COMPLETED status and enforces explicit documentation
+00:03 +24: D:/Tamreedy/apps/nurse_app/test/visual_qa_nurse_test.dart: Nurse Visual QA across 320, 360, 390, 430, 600, 768 widths + RTL + 2.0x + dark/light + offer overlay
+00:06 +25: All tests passed!

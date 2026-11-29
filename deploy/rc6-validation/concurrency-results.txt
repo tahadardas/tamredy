@@ -1,0 +1,12 @@
+✔ database partial unique indexes prevent double assignment under concurrent INSERTs (519.1788ms)
+✔ 100 simultaneous acceptors and a cancel/accept race leave one durable outcome (1888.2314ms)
+{"status":"PASS","runId":"c097d8a3-c46a-4d54-af3c-5dd548af7857","startedAt":"2026-11-29T11:17:40.109Z","completedAt":"2026-11-29T11:17:41.979Z","runtime":"v26.13.0","database":{"host":"127.0.0.1","database":"tamreedy_test_rc6_verified","poolMax":16},"scope":"Actual LiveGateway, Socket.IO server, Engine.IO4 native WebSocket clients; single replica direct delivery; synthetic accounts only","redisTested":false,"fcmTested":false,"mediaTested":false,"requestedConnections":500,"connectionLaunchBatchSize":25,"authenticatedConnections":500,"peakConcurrentConnections":500,"receivedPrivateEvents":500,"crossAccountDeliveryViolations":0,"revokedSessionDisconnected":true,"revokedSessionEvents":0,"connections":{"count":500,"p50Ms":46.582,"p95Ms":66.5,"p99Ms":319.148},"realtimePropagation":{"count":500,"p50Ms":97.46,"p95Ms":147.227,"p99Ms":149.418},"databaseQuery":{"count":1004,"p50Ms":25.571,"p95Ms":142.596,"p99Ms":168.631},"databaseQueries":1004,"databaseErrors":0,"poolWaitPeak":500,"syntheticFixtureRetention":"Users marked DELETED and device sessions revoked; rows preserved for audit references"}
+✔ 500 authenticated Socket.IO sessions preserve private delivery and revocation (1875.6017ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4567.7538

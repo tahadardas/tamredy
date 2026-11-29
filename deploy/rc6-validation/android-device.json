@@ -1,0 +1,16 @@
+[
+  {
+    "status": "STARTED",
+    "applicationId": "com.tamreedy.patient",
+    "androidApi": "28",
+    "versionCode": 10,
+    "version": "3.1.0-rc.6"
+  },
+  {
+    "status": "STARTED",
+    "applicationId": "com.tamreedy.nurse",
+    "androidApi": "28",
+    "versionCode": 10,
+    "version": "3.1.0-rc.6"
+  }
+]

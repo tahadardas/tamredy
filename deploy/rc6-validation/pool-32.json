@@ -1,0 +1,431 @@
+{
+  "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+  "scope": "Loopback synthetic API, Redis GEO and PostGIS; actual worker dispatch and assignment; direct results only.",
+  "environment": {
+    "node": "v26.13.0",
+    "postgres": "PostgreSQL 18.1 on x86_64-windows, compiled by msvc-19.44.35221, 64-bit",
+    "redis": "7.0.15",
+    "cpu": "AMD Ryzen 7 4700U with Radeon Graphics         ",
+    "logicalCpus": 8,
+    "ramBytes": 14738182144
+  },
+  "levels": [
+    {
+      "name": "A",
+      "patients": 10,
+      "nurses": 10,
+      "http": {
+        "location": {
+          "count": 10,
+          "p50Ms": 368.637,
+          "p95Ms": 376.115,
+          "p99Ms": 376.115
+        },
+        "read": {
+          "count": 10,
+          "p50Ms": 90.02,
+          "p95Ms": 100.396,
+          "p99Ms": 100.396
+        },
+        "create": {
+          "count": 10,
+          "p50Ms": 202.774,
+          "p95Ms": 215.932,
+          "p99Ms": 215.932
+        },
+        "accept": {
+          "count": 10,
+          "p50Ms": 178.503,
+          "p95Ms": 225.058,
+          "p99Ms": 225.058
+        }
+      },
+      "httpRequests": 40,
+      "throughputPerSecond": 24.44,
+      "dispatch": {
+        "count": 10,
+        "p50Ms": 547.128,
+        "p95Ms": 634.931,
+        "p99Ms": 634.931
+      },
+      "allEligibleOffers": {
+        "count": 10,
+        "p50Ms": 547.128,
+        "p95Ms": 634.931,
+        "p99Ms": 634.931
+      },
+      "redisPing": {
+        "count": 20,
+        "p50Ms": 0.741,
+        "p95Ms": 1.307,
+        "p99Ms": 1.851
+      },
+      "uniqueAssignments": 10,
+      "realtimeOutbox": {
+        "count": 110,
+        "p50Ms": 19,
+        "p95Ms": 333,
+        "p99Ms": 334
+      },
+      "dispatchConcurrency": 2
+    },
+    {
+      "name": "B",
+      "patients": 50,
+      "nurses": 30,
+      "http": {
+        "location": {
+          "count": 30,
+          "p50Ms": 545.499,
+          "p95Ms": 560.194,
+          "p99Ms": 586.097
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 334.736,
+          "p95Ms": 364.764,
+          "p99Ms": 464.53
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 581.529,
+          "p95Ms": 620.775,
+          "p99Ms": 630.853
+        },
+        "accept": {
+          "count": 30,
+          "p50Ms": 475.898,
+          "p95Ms": 636.909,
+          "p99Ms": 640.11
+        }
+      },
+      "httpRequests": 160,
+      "throughputPerSecond": 30.59,
+      "dispatch": {
+        "count": 50,
+        "p50Ms": 2156.049,
+        "p95Ms": 2805.573,
+        "p99Ms": 2859.388
+      },
+      "allEligibleOffers": {
+        "count": 50,
+        "p50Ms": 2156.049,
+        "p95Ms": 2805.573,
+        "p99Ms": 2859.388
+      },
+      "redisPing": {
+        "count": 20,
+        "p50Ms": 0.348,
+        "p95Ms": 0.615,
+        "p99Ms": 0.625
+      },
+      "uniqueAssignments": 30,
+      "realtimeOutbox": {
+        "count": 1650,
+        "p50Ms": 30,
+        "p95Ms": 2049,
+        "p99Ms": 2130
+      },
+      "dispatchConcurrency": 2
+    },
+    {
+      "name": "D",
+      "patients": 50,
+      "nurses": 30,
+      "http": {
+        "location": {
+          "count": 120,
+          "p50Ms": 133.677,
+          "p95Ms": 290.966,
+          "p99Ms": 291.678
+        },
+        "read": {
+          "count": 50,
+          "p50Ms": 201.274,
+          "p95Ms": 235.59,
+          "p99Ms": 243.073
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 370.737,
+          "p95Ms": 433.837,
+          "p99Ms": 436.547
+        },
+        "accept": {
+          "count": 30,
+          "p50Ms": 301.467,
+          "p95Ms": 336.639,
+          "p99Ms": 343.504
+        }
+      },
+      "httpRequests": 250,
+      "throughputPerSecond": 50.95,
+      "dispatch": {
+        "count": 50,
+        "p50Ms": 2591.683,
+        "p95Ms": 3449.358,
+        "p99Ms": 3566.889
+      },
+      "allEligibleOffers": {
+        "count": 50,
+        "p50Ms": 2591.683,
+        "p95Ms": 3449.358,
+        "p99Ms": 3566.889
+      },
+      "redisPing": {
+        "count": 20,
+        "p50Ms": 0.379,
+        "p95Ms": 0.55,
+        "p99Ms": 0.724
+      },
+      "uniqueAssignments": 30,
+      "realtimeOutbox": {
+        "count": 2450,
+        "p50Ms": 43,
+        "p95Ms": 1929,
+        "p99Ms": 1969
+      },
+      "dispatchConcurrency": 2
+    }
+  ],
+  "httpErrorCount": 0,
+  "httpErrors": [],
+  "poolWaitPeak": 47,
+  "peakRssBytes": 209842176,
+  "unexpected429": 0,
+  "histograms": [
+    "# TYPE tamreedy_rate_limit_duration_milliseconds histogram",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"1\"} 34",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"2.5\"} 203",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"5\"} 470",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"10\"} 817",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"25\"} 1267",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"50\"} 1341",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"100\"} 1342",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"200\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"300\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"500\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"1000\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"2500\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_bucket{le=\"+Inf\"} 1350",
+    "tamreedy_rate_limit_duration_milliseconds_count 1350",
+    "tamreedy_rate_limit_duration_milliseconds_sum 13724.004799999979",
+    "# TYPE tamreedy_database_pool_wait_milliseconds histogram",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"1\"} 619",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"2.5\"} 680",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"5\"} 735",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"10\"} 868",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"25\"} 998",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"50\"} 1031",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"100\"} 1039",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"200\"} 1075",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"300\"} 1094",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"500\"} 1110",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"1000\"} 1110",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"2500\"} 1110",
+    "tamreedy_database_pool_wait_milliseconds_bucket{le=\"+Inf\"} 1110",
+    "tamreedy_database_pool_wait_milliseconds_count 1110",
+    "tamreedy_database_pool_wait_milliseconds_sum 20755.59570000002",
+    "# TYPE tamreedy_database_query_duration_milliseconds histogram",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"2.5\"} 8",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"5\"} 60",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"10\"} 253",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"25\"} 666",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"50\"} 818",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"100\"} 892",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"200\"} 930",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"300\"} 930",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"500\"} 930",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"1000\"} 930",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"2500\"} 930",
+    "tamreedy_database_query_duration_milliseconds_bucket{le=\"+Inf\"} 930",
+    "tamreedy_database_query_duration_milliseconds_count 930",
+    "tamreedy_database_query_duration_milliseconds_sum 23739.722",
+    "# TYPE tamreedy_auth_duration_milliseconds histogram",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"2.5\"} 0",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"5\"} 1",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"10\"} 31",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"25\"} 156",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"50\"} 387",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"100\"} 410",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"200\"} 427",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"300\"} 436",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"500\"} 450",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"1000\"} 450",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"2500\"} 450",
+    "tamreedy_auth_duration_milliseconds_bucket{le=\"+Inf\"} 450",
+    "tamreedy_auth_duration_milliseconds_count 450",
+    "tamreedy_auth_duration_milliseconds_sum 21155.77990000003",
+    "# TYPE tamreedy_request_lock_wait_milliseconds histogram",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"2.5\"} 0",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"5\"} 10",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"10\"} 34",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"25\"} 68",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"50\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"100\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_request_lock_wait_milliseconds_count 70",
+    "tamreedy_request_lock_wait_milliseconds_sum 699.636000000005",
+    "# TYPE tamreedy_nurse_lock_wait_milliseconds histogram",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"2.5\"} 5",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"5\"} 57",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"10\"} 60",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"25\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"50\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"100\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_nurse_lock_wait_milliseconds_count 70",
+    "tamreedy_nurse_lock_wait_milliseconds_sum 383.01329999999143",
+    "# TYPE tamreedy_commission_duration_milliseconds histogram",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"2.5\"} 0",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"5\"} 1",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"10\"} 13",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"25\"} 55",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"50\"} 68",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"100\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_commission_duration_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_commission_duration_milliseconds_count 70",
+    "tamreedy_commission_duration_milliseconds_sum 1245.855400000005",
+    "# TYPE tamreedy_eligibility_duration_milliseconds histogram",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"2.5\"} 0",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"5\"} 0",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"10\"} 0",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"25\"} 37",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"50\"} 50",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"100\"} 64",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_eligibility_duration_milliseconds_count 70",
+    "tamreedy_eligibility_duration_milliseconds_sum 2967.589600000003",
+    "# TYPE tamreedy_assignment_insert_duration_milliseconds histogram",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"2.5\"} 12",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"5\"} 27",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"10\"} 41",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"25\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"50\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"100\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_assignment_insert_duration_milliseconds_count 70",
+    "tamreedy_assignment_insert_duration_milliseconds_sum 555.3832999999977",
+    "# TYPE tamreedy_reservation_duration_milliseconds histogram",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"2.5\"} 4",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"5\"} 23",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"10\"} 32",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"25\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"50\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"100\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"200\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"300\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_reservation_duration_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_reservation_duration_milliseconds_count 70",
+    "tamreedy_reservation_duration_milliseconds_sum 617.8127999999997",
+    "# TYPE tamreedy_outbox_insert_duration_milliseconds histogram",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"1\"} 2",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"2.5\"} 31",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"5\"} 65",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"10\"} 101",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"25\"} 133",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"50\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"100\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"200\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"300\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"500\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"1000\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"2500\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_bucket{le=\"+Inf\"} 140",
+    "tamreedy_outbox_insert_duration_milliseconds_count 140",
+    "tamreedy_outbox_insert_duration_milliseconds_sum 1137.5233000000062",
+    "# TYPE tamreedy_assignment_transaction_duration_milliseconds histogram",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"1\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"2.5\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"5\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"10\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"25\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"50\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"100\"} 0",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"200\"} 48",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"300\"} 51",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"500\"} 70",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"1000\"} 70",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"2500\"} 70",
+    "tamreedy_assignment_transaction_duration_milliseconds_bucket{le=\"+Inf\"} 70",
+    "tamreedy_assignment_transaction_duration_milliseconds_count 70",
+    "tamreedy_assignment_transaction_duration_milliseconds_sum 15965.477600000006"
+  ],
+  "hostAppCpuMicroseconds": {
+    "user": 4562000,
+    "system": 2968000
+  },
+  "durationMs": 12106.1421,
+  "expectedOutboxQueueWithRealtimeDeliveryOff": {
+    "count": 900,
+    "oldest_seconds": "0.255750"
+  },
+  "explain": {
+    "planningMs": 1.252,
+    "executionMs": 2.896
+  },
+  "poolMax": 32,
+  "thresholdBreaches": [
+    {
+      "scenario": "B",
+      "metric": "accept",
+      "observed": 636.909,
+      "limit": 300
+    },
+    {
+      "scenario": "B",
+      "metric": "create",
+      "observed": 620.775,
+      "limit": 500
+    },
+    {
+      "scenario": "B",
+      "metric": "read",
+      "observed": 364.764,
+      "limit": 300
+    },
+    {
+      "scenario": "D",
+      "metric": "accept",
+      "observed": 336.639,
+      "limit": 300
+    }
+  ],
+  "status": "FAILED"
+}

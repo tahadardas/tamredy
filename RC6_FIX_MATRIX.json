@@ -1,0 +1,216 @@
+[
+  {
+    "fixId": "RC6-001",
+    "title": "PostgreSQL client lifecycle",
+    "originalFile": "apps/api/src/db/db.service.ts",
+    "changedFiles": [
+      "apps/api/src/db/db.service.ts",
+      "apps/api/src/observability/operational-metrics.service.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Connection errors and ordinary SQL errors are distinguished. Pool configurations were compared in the isolated runner.",
+    "remainingBlocker": "Database failover and production connection headroom await runtime verification."
+  },
+  {
+    "fixId": "RC6-002",
+    "title": "Socket authorization batching",
+    "originalFile": "apps/api/src/realtime/live.gateway.ts",
+    "changedFiles": [
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/api/src/realtime/socket-session-authorization.service.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "500-socket run and revoked session regressions passed with per-recipient authorization.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-003",
+    "title": "Shorter atomic accept transaction",
+    "originalFile": "apps/api/src/dispatch/dispatch.service.ts",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/nurse-eligibility.engine.ts",
+      "apps/api/src/wallet/financial-reservations.service.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Nurse location reads precede request locks and the locked position is loaded centrally; 100 concurrent attempts verified.",
+    "remainingBlocker": "Latency is governed independently by RC6-016."
+  },
+  {
+    "fixId": "RC6-004",
+    "title": "Bounded dispatch concurrency",
+    "originalFile": "apps/worker/src/main.ts",
+    "changedFiles": [
+      "apps/worker/src/main.ts",
+      "apps/worker/src/dispatch.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Two worker lanes exercised by the mixed benchmark. Worker regression passed.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-005",
+    "title": "Classic-wave reconciliation",
+    "originalFile": "apps/worker/src/dispatch.ts",
+    "changedFiles": [
+      "apps/worker/src/dispatch.ts",
+      "infra/db/migrations/097_rc6_dispatch_wave_windows.sql"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Worker regression verified late eligibility with the same deadline and expiry only after all waves.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-006",
+    "title": "Offer queue transitions",
+    "originalFile": "apps/nurse_app/lib/features/offers/offer_store.dart",
+    "changedFiles": [
+      "apps/nurse_app/lib/features/offers/offer_store.dart",
+      "apps/nurse_app/lib/alarm.dart"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Session and active-offer snapshot tests passed. Offer alarms now use the active offer identity.",
+    "remainingBlocker": "Physical sound and notification taps require an Android device."
+  },
+  {
+    "fixId": "RC6-007",
+    "title": "Consistent paginated offer snapshots",
+    "originalFile": "apps/api/src/dispatch/dispatch.service.ts",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "infra/db/migrations/100_rc6_offer_snapshot_revision.sql",
+      "infra/db/migrations/104_rc6_offer_revision_read_model.sql",
+      "apps/nurse_app/lib/features/offers/offer_store.dart"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "PostgreSQL and Flutter verified the 45-offer snapshot over three pages. PostgreSQL rejected an obsolete token after a committed mutation.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-008",
+    "title": "Clinical execution separated from availability",
+    "originalFile": "infra/db/migrations/096_rc5_assignment_snapshot_policy.sql",
+    "changedFiles": [
+      "infra/db/migrations/098_rc6_visit_execution_eligibility.sql"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Real API visit flow went offline before starting and completed while retaining OFFLINE intent.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-009",
+    "title": "Heartbeat during active execution",
+    "originalFile": "apps/api/src/nurses/nurses.service.ts",
+    "changedFiles": [
+      "apps/api/src/nurses/nurses.service.ts",
+      "apps/nurse_app/lib/availability_manager.dart"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Real API heartbeat succeeded with OFFLINE intent and an active visit.",
+    "remainingBlocker": "Physical location sensor and background lifecycle remain to be tested."
+  },
+  {
+    "fixId": "RC6-010",
+    "title": "Preauthentication protection",
+    "originalFile": "apps/api/src/rate-limit/authenticated-rate-limit.guard.ts",
+    "changedFiles": [
+      "apps/api/src/auth/request-identity.service.ts",
+      "apps/api/src/rate-limit/rate-limit-storage.service.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "100 legitimate users shared an IP and quota behavior was verified across two API replicas.",
+    "remainingBlocker": "Strict sliding-window and configured trusted proxy behavior need dedicated timing and deployment tests."
+  },
+  {
+    "fixId": "RC6-011",
+    "title": "Socket handshake protection",
+    "originalFile": "apps/api/src/realtime/live.gateway.ts",
+    "changedFiles": [
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/api/src/rate-limit/trusted-client-ip.ts",
+      "packages/flutter_core/lib/src/realtime.dart"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "500 authenticated handshakes and session revocation were verified.",
+    "remainingBlocker": "Physical reconnect, throttling backoff and proxy configuration remain to be verified."
+  },
+  {
+    "fixId": "RC6-012",
+    "title": "Assignment-bound financial reservations",
+    "originalFile": "apps/api/src/wallet/financial-reservations.service.ts",
+    "changedFiles": [
+      "apps/api/src/wallet/financial-reservations.service.ts",
+      "infra/db/migrations/099_rc6_assignment_financial_holds.sql",
+      "apps/api/src/dispatch/assignment.orchestrator.ts"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "PostgreSQL verified both a zero hold and separated historical and new reservations; concurrency verified.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-013",
+    "title": "Shared commission reconciliation policy",
+    "originalFile": "apps/api/src/wallet/financial-reservations.service.ts",
+    "changedFiles": [
+      "apps/api/src/wallet/financial-reservations.service.ts",
+      "infra/db/migrations/099_rc6_assignment_financial_holds.sql"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "VERIFIED",
+    "observedEvidence": "Real invoice and settlement lifecycle, historic data migration, and financial model regressions passed.",
+    "remainingBlocker": null
+  },
+  {
+    "fixId": "RC6-014",
+    "title": "Recoverable GPS checkpoints",
+    "originalFile": "apps/api/src/live-location/live-location.service.ts",
+    "changedFiles": [
+      "apps/api/src/live-location/live-location.service.ts",
+      "apps/worker/src/location-checkpoints.ts",
+      "infra/db/migrations/102_rc6_location_payload_identity.sql"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Verified replay, differing content rejection, and accepted GPS with a deferred checkpoint via a controlled failure fixture.",
+    "remainingBlocker": "Full Redis outage and cold-storage loss have not been observed end to end."
+  },
+  {
+    "fixId": "RC6-015",
+    "title": "Authoritative offer and departure location",
+    "originalFile": "apps/api/src/dispatch/dispatch.service.ts",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/dispatch/travel-distance.ts",
+      "infra/db/migrations/101_rc6_assignment_travel_distance.sql"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "PARTIAL",
+    "observedEvidence": "Departures and invoice integration passed. Same authenticated device is bound to operational location checks.",
+    "remainingBlocker": "Historical and current assignment travel evidence needs a dedicated reassignment test."
+  },
+  {
+    "fixId": "RC6-016",
+    "title": "Operational performance gate",
+    "originalFile": "apps/api/scripts/rc6-mixed-load.mjs",
+    "changedFiles": [
+      "apps/api/scripts/rc6-mixed-load.mjs",
+      ".github/workflows/production-release-gate.yml"
+    ],
+    "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
+    "verificationResult": "FAILED",
+    "observedEvidence": "Four isolated PostgreSQL pool configurations were measured. CI runs the mixed performance threshold check.",
+    "remainingBlocker": "See measured threshold breaches in deploy/rc6-validation/pool-20.json."
+  }
+]

@@ -1,11 +1,9 @@
 {
-  "releaseName": "Tamreedy 3.1 RC5",
-  "releaseVersion": "3.1.0-rc.5",
-  "releaseStatus": "NOT_PRODUCTION_READY",
-  "auditedBaseCommit": "50596526fc666ff92d87d727fd2f13757b0f6a13",
-  "targetBranch": "feature/tamreedy-rc5-runtime-closure",
-  "createdAt": "2026-11-29T06:46:45+00:00",
-  "sourceCommit": "7eaa04a270073a97878261dccbab6058b50ec21d",
+  "releaseName": "Tamreedy 3.1 RC6",
+  "releaseVersion": "3.1.0-rc.6",
+  "targetBranch": "feature/tamreedy-rc6-performance-engine",
+  "auditedBaseCommit": "4147eb1e891e82db942ff2ba88f6dc890a00173d",
+  "sourceCommit": "e23062fd5bd60cdda20961945668fad36ac66512",
   "serverArchitecture": "source-build",
   "requiredMigrations": [
     "001_core.sql",
@@ -96,207 +94,218 @@
     "093_rc5_financial_position_policy.sql",
     "094_rc5_account_closure.sql",
     "095_rc5_admin_cancellation.sql",
-    "096_rc5_assignment_snapshot_policy.sql"
+    "096_rc5_assignment_snapshot_policy.sql",
+    "097_rc6_dispatch_wave_windows.sql",
+    "098_rc6_visit_execution_eligibility.sql",
+    "099_rc6_assignment_financial_holds.sql",
+    "100_rc6_offer_snapshot_revision.sql",
+    "101_rc6_assignment_travel_distance.sql",
+    "102_rc6_location_payload_identity.sql",
+    "103_rc6_offer_revision_lock_order.sql",
+    "104_rc6_offer_revision_read_model.sql"
   ],
-  "apiImageTag": "tamreedy-api:rc5-7eaa04a27007",
-  "workerImageTag": "tamreedy-worker:rc5-7eaa04a27007",
-  "adminImageTag": "tamreedy-admin:rc5-7eaa04a27007",
+  "apiImageTag": "tamreedy-api:rc6-e23062fd5bd6",
+  "workerImageTag": "tamreedy-worker:rc6-e23062fd5bd6",
+  "adminImageTag": "tamreedy-admin:rc6-e23062fd5bd6",
   "sourceBundle": [
     {
       "path": "tamreedy-server.tar.gz",
-      "size": 1424615,
-      "sha256": "8b08a4ce21a5b41234ca0ad626467554bba42a5465afab11159e1de9a42285e2"
+      "size": 1438299,
+      "sha256": "9e24b305692d3dc62342670d517cd317cc813f79cfc580d3eba1636158b0b399"
     },
     {
       "path": "tamreedy-server.zip",
-      "size": 1659307,
-      "sha256": "9955dc82ec51aeec37307ae5675e3409c2a3dcdb350b7cafa17f476600e5c510"
+      "size": 1685163,
+      "sha256": "edd93669604cd79d68f7c2f050ba404affa10535011ab81cb38c97ba9a70fdc6"
     }
   ],
   "prebuiltImagesAvailable": false,
   "prebuiltImagesArchive": null,
+  "draftRelease": "https://github.com/tahadardas/tamredy/releases/tag/untagged-09858d441f8e571692c9",
   "newMigrations": [
-    "091_rc5_travel_distance_snapshot.sql",
-    "092_rc5_location_timestamp_policy.sql",
-    "093_rc5_financial_position_policy.sql",
-    "094_rc5_account_closure.sql",
-    "095_rc5_admin_cancellation.sql",
-    "096_rc5_assignment_snapshot_policy.sql"
+    "097_rc6_dispatch_wave_windows.sql",
+    "098_rc6_visit_execution_eligibility.sql",
+    "099_rc6_assignment_financial_holds.sql",
+    "100_rc6_offer_snapshot_revision.sql",
+    "101_rc6_assignment_travel_distance.sql",
+    "102_rc6_location_payload_identity.sql",
+    "103_rc6_offer_revision_lock_order.sql",
+    "104_rc6_offer_revision_read_model.sql"
   ],
   "testResults": {
     "githubActions": {
-      "runId": "46234762546",
+      "run": "46257429490",
+      "url": "https://github.com/tahadardas/tamredy/actions/runs/46257429490",
       "conclusion": "success",
       "jobs": {
-        "docker-smoke": "success",
-        "flutter": "success",
         "backend": "success",
-        "release-package": "success"
+        "release-package": "success",
+        "flutter": "success",
+        "docker-smoke": "success"
       },
-      "url": "https://github.com/tahadardas/tamredy/actions/runs/46234762546"
+      "backendSteps": {
+        "Set up job": "success",
+        "Initialize containers": "success",
+        "Run actions/checkout@v4": "success",
+        "Run actions/setup-node@v4": "success",
+        "Run npm install --global pnpm@10.14.0": "success",
+        "Run pnpm install --frozen-lockfile": "success",
+        "Run pnpm typecheck": "success",
+        "Run pnpm --filter @tamreedy/api build": "success",
+        "Run pnpm --filter @tamreedy/worker build": "success",
+        "Run pnpm --filter @tamreedy/admin build": "success",
+        "Migrate isolated PostgreSQL and prepare upgrade database": "success",
+        "Full API, Redis and PostgreSQL fresh/upgrade regression": "success",
+        "100 concurrent acceptors and cancel/accept consistency": "success",
+        "Full worker regression": "success",
+        "Cross-application event routing and 500 authenticated Socket.IO sessions": "success",
+        "Enforce mixed runtime performance on isolated services": "success",
+        "Run actions/upload-artifact@v4": "success",
+        "Post Run actions/setup-node@v4": "success",
+        "Post Run actions/checkout@v4": "success",
+        "Stop containers": "success",
+        "Complete job": "success"
+      }
     },
-    "backend": {
-      "passed": 209,
-      "failed": 0,
-      "skipped": 0
-    },
-    "flutter": {
-      "analyze": "PASS",
-      "corePassed": 43,
-      "patientPassed": 24,
-      "nursePassed": 24
-    },
-    "worker": "PASS",
-    "freshMigrations": "PASS",
-    "upgradeThroughRc4": "PASS",
-    "concurrency100": {
+    "socketLoad": {
       "status": "PASS",
-      "uniqueActiveAssignment": 1,
-      "duplicateFinancialHolds": 0
+      "runId": "c097d8a3-c46a-4d54-af3c-5dd548af7857",
+      "startedAt": "2026-11-29T11:17:40.109Z",
+      "completedAt": "2026-11-29T11:17:41.979Z",
+      "runtime": "v26.13.0",
+      "database": {
+        "host": "127.0.0.1",
+        "database": "tamreedy_test_rc6_verified",
+        "poolMax": 16
+      },
+      "scope": "Actual LiveGateway, Socket.IO server, Engine.IO4 native WebSocket clients; single replica direct delivery; synthetic accounts only",
+      "redisTested": false,
+      "fcmTested": false,
+      "mediaTested": false,
+      "requestedConnections": 500,
+      "connectionLaunchBatchSize": 25,
+      "authenticatedConnections": 500,
+      "peakConcurrentConnections": 500,
+      "receivedPrivateEvents": 500,
+      "crossAccountDeliveryViolations": 0,
+      "revokedSessionDisconnected": true,
+      "revokedSessionEvents": 0,
+      "connections": {
+        "count": 500,
+        "p50Ms": 46.582,
+        "p95Ms": 66.5,
+        "p99Ms": 319.148
+      },
+      "realtimePropagation": {
+        "count": 500,
+        "p50Ms": 97.46,
+        "p95Ms": 147.227,
+        "p99Ms": 149.418
+      },
+      "databaseQuery": {
+        "count": 1004,
+        "p50Ms": 25.571,
+        "p95Ms": 142.596,
+        "p99Ms": 168.631
+      },
+      "databaseQueries": 1004,
+      "databaseErrors": 0,
+      "poolWaitPeak": 500,
+      "syntheticFixtureRetention": "Users marked DELETED and device sessions revoked; rows preserved for audit references"
     },
-    "socket500": {
-      "status": "PASS",
-      "evidence": "deploy/rc5-validation/socket-load-500.json",
-      "realtimePropagationP95Ms": 174.467
-    },
-    "redisMultiReplica": {
-      "status": "PASS",
-      "concurrentAuthenticatedUsersOnOneIP": 100,
-      "realtimePropagationMs": 5.5,
-      "sharedGpsQuota": "PASS",
-      "retryAfter": "PASS"
-    }
+    "backendEvidence": "deploy/rc6-validation/backend-results.txt",
+    "concurrencyEvidence": "deploy/rc6-validation/concurrency-results.txt",
+    "workerEvidence": "deploy/rc6-validation/worker-results.txt",
+    "flutterEvidence": "deploy/rc6-validation/flutter-results.txt"
   },
   "performance": {
-    "status": "FAILED",
-    "reason": "B accept P95 397.878 ms >= 300 ms",
-    "acceptP95GateMs": 300,
-    "createP95GateMs": 500,
-    "readP95GateMs": 300,
-    "rc4BenchmarkCommit": "bf54be6698ab60c9da8582eebe7ae4d095307a6c",
-    "rc4": {
+    "localPool20": {
       "A": {
-        "patients": 10,
-        "nurses": 10,
-        "httpRequests": 40,
         "accept": {
           "count": 10,
-          "p50Ms": 137.488,
-          "p95Ms": 190.39,
-          "p99Ms": 190.39
-        },
-        "create": {
-          "count": 10,
-          "p50Ms": 142.517,
-          "p95Ms": 163.724,
-          "p99Ms": 163.724
+          "p50Ms": 131.8,
+          "p95Ms": 157.207,
+          "p99Ms": 157.207
         },
         "read": {
           "count": 10,
-          "p50Ms": 58.907,
-          "p95Ms": 85.527,
-          "p99Ms": 85.527
+          "p50Ms": 63.422,
+          "p95Ms": 78.67,
+          "p99Ms": 78.67
+        },
+        "create": {
+          "count": 10,
+          "p50Ms": 144.484,
+          "p95Ms": 161.279,
+          "p99Ms": 161.279
         },
         "location": {
           "count": 10,
-          "p50Ms": 248.931,
-          "p95Ms": 301.776,
-          "p99Ms": 301.776
-        },
-        "dispatch": {
-          "count": 10,
-          "p50Ms": 281.493,
-          "p95Ms": 362.598,
-          "p99Ms": 362.598
+          "p50Ms": 299.271,
+          "p95Ms": 329.553,
+          "p99Ms": 329.553
         }
       },
       "B": {
-        "patients": 50,
-        "nurses": 30,
-        "httpRequests": 160,
         "accept": {
           "count": 30,
-          "p50Ms": 317.196,
-          "p95Ms": 339.823,
-          "p99Ms": 339.897
-        },
-        "create": {
-          "count": 50,
-          "p50Ms": 278.874,
-          "p95Ms": 315.708,
-          "p99Ms": 321.988
+          "p50Ms": 244.063,
+          "p95Ms": 445.176,
+          "p99Ms": 457.896
         },
         "read": {
           "count": 50,
-          "p50Ms": 122.826,
-          "p95Ms": 154.337,
-          "p99Ms": 157.765
+          "p50Ms": 174.554,
+          "p95Ms": 206.534,
+          "p99Ms": 208.972
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 324.369,
+          "p95Ms": 358.899,
+          "p99Ms": 361.452
         },
         "location": {
           "count": 30,
-          "p50Ms": 270.942,
-          "p95Ms": 342.242,
-          "p99Ms": 345.146
-        },
-        "dispatch": {
-          "count": 50,
-          "p50Ms": 1129.596,
-          "p95Ms": 1829.599,
-          "p99Ms": 1895.854
+          "p50Ms": 296.34,
+          "p95Ms": 316.526,
+          "p99Ms": 317.149
         }
       },
       "D": {
-        "patients": 50,
-        "nurses": 30,
-        "httpRequests": 250,
         "accept": {
           "count": 30,
-          "p50Ms": 169.733,
-          "p95Ms": 189.801,
-          "p99Ms": 194.227
-        },
-        "create": {
-          "count": 50,
-          "p50Ms": 347.832,
-          "p95Ms": 372.865,
-          "p99Ms": 376.827
+          "p50Ms": 199.712,
+          "p95Ms": 215.365,
+          "p99Ms": 222.462
         },
         "read": {
           "count": 50,
-          "p50Ms": 186.932,
-          "p95Ms": 227.516,
-          "p99Ms": 231.243
+          "p50Ms": 177.847,
+          "p95Ms": 230.285,
+          "p99Ms": 231.459
+        },
+        "create": {
+          "count": 50,
+          "p50Ms": 234.797,
+          "p95Ms": 255.22,
+          "p99Ms": 257.277
         },
         "location": {
           "count": 120,
-          "p50Ms": 52.694,
-          "p95Ms": 538.237,
-          "p99Ms": 557.936
-        },
-        "dispatch": {
-          "count": 50,
-          "p50Ms": 1242.568,
-          "p95Ms": 2090.51,
-          "p99Ms": 2169.704
+          "p50Ms": 97.597,
+          "p95Ms": 251.414,
+          "p99Ms": 252.487
         }
       }
     },
     "rc5": {
       "A": {
-        "patients": 10,
-        "nurses": 10,
-        "httpRequests": 40,
         "accept": {
           "count": 10,
           "p50Ms": 126.367,
           "p95Ms": 170.192,
           "p99Ms": 170.192
-        },
-        "create": {
-          "count": 10,
-          "p50Ms": 178.006,
-          "p95Ms": 212.484,
-          "p99Ms": 212.484
         },
         "read": {
           "count": 10,
@@ -304,34 +313,25 @@
           "p95Ms": 93.485,
           "p99Ms": 93.485
         },
+        "create": {
+          "count": 10,
+          "p50Ms": 178.006,
+          "p95Ms": 212.484,
+          "p99Ms": 212.484
+        },
         "location": {
           "count": 10,
           "p50Ms": 336.272,
           "p95Ms": 414.335,
           "p99Ms": 414.335
-        },
-        "dispatch": {
-          "count": 10,
-          "p50Ms": 423.816,
-          "p95Ms": 582.908,
-          "p99Ms": 582.908
         }
       },
       "B": {
-        "patients": 50,
-        "nurses": 30,
-        "httpRequests": 160,
         "accept": {
           "count": 30,
           "p50Ms": 354.095,
           "p95Ms": 397.878,
           "p99Ms": 404.87
-        },
-        "create": {
-          "count": 50,
-          "p50Ms": 336.729,
-          "p95Ms": 378.514,
-          "p99Ms": 382.987
         },
         "read": {
           "count": 50,
@@ -339,34 +339,25 @@
           "p95Ms": 258.954,
           "p99Ms": 261.01
         },
+        "create": {
+          "count": 50,
+          "p50Ms": 336.729,
+          "p95Ms": 378.514,
+          "p99Ms": 382.987
+        },
         "location": {
           "count": 30,
           "p50Ms": 325.342,
           "p95Ms": 356.101,
           "p99Ms": 361.062
-        },
-        "dispatch": {
-          "count": 50,
-          "p50Ms": 2001.291,
-          "p95Ms": 3337.623,
-          "p99Ms": 3449.547
         }
       },
       "D": {
-        "patients": 50,
-        "nurses": 30,
-        "httpRequests": 250,
         "accept": {
           "count": 30,
           "p50Ms": 204.621,
           "p95Ms": 227.582,
           "p99Ms": 227.697
-        },
-        "create": {
-          "count": 50,
-          "p50Ms": 229.42,
-          "p95Ms": 249.501,
-          "p99Ms": 251.122
         },
         "read": {
           "count": 50,
@@ -374,69 +365,488 @@
           "p95Ms": 215.305,
           "p99Ms": 216.737
         },
+        "create": {
+          "count": 50,
+          "p50Ms": 229.42,
+          "p95Ms": 249.501,
+          "p99Ms": 251.122
+        },
         "location": {
           "count": 120,
           "p50Ms": 90.592,
           "p95Ms": 245.701,
           "p99Ms": 245.818
-        },
-        "dispatch": {
-          "count": 50,
-          "p50Ms": 1452.636,
-          "p95Ms": 2486.064,
-          "p99Ms": 2584.724
         }
       }
     },
-    "rc4Unexpected429": 40,
-    "rc5Unexpected429": 0,
-    "successfulRequests": 450,
-    "databasePoolWaitPeak": 58,
-    "hostAppCpuMicroseconds": {
-      "user": 4093000,
-      "system": 2718000
+    "rc5Source": "7eaa04a270073a97878261dccbab6058b50ec21d",
+    "poolComparisons": [
+      {
+        "poolMax": 20,
+        "poolWaitPeak": 59,
+        "status": "FAILED",
+        "thresholdBreaches": [
+          {
+            "scenario": "B",
+            "metric": "accept",
+            "observed": 445.176,
+            "limit": 300
+          }
+        ],
+        "unexpected429": 0,
+        "httpErrorCount": 0,
+        "workload": {
+          "A": {
+            "accept": {
+              "count": 10,
+              "p50Ms": 131.8,
+              "p95Ms": 157.207,
+              "p99Ms": 157.207
+            },
+            "read": {
+              "count": 10,
+              "p50Ms": 63.422,
+              "p95Ms": 78.67,
+              "p99Ms": 78.67
+            },
+            "create": {
+              "count": 10,
+              "p50Ms": 144.484,
+              "p95Ms": 161.279,
+              "p99Ms": 161.279
+            },
+            "location": {
+              "count": 10,
+              "p50Ms": 299.271,
+              "p95Ms": 329.553,
+              "p99Ms": 329.553
+            }
+          },
+          "B": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 244.063,
+              "p95Ms": 445.176,
+              "p99Ms": 457.896
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 174.554,
+              "p95Ms": 206.534,
+              "p99Ms": 208.972
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 324.369,
+              "p95Ms": 358.899,
+              "p99Ms": 361.452
+            },
+            "location": {
+              "count": 30,
+              "p50Ms": 296.34,
+              "p95Ms": 316.526,
+              "p99Ms": 317.149
+            }
+          },
+          "D": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 199.712,
+              "p95Ms": 215.365,
+              "p99Ms": 222.462
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 177.847,
+              "p95Ms": 230.285,
+              "p99Ms": 231.459
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 234.797,
+              "p95Ms": 255.22,
+              "p99Ms": 257.277
+            },
+            "location": {
+              "count": 120,
+              "p50Ms": 97.597,
+              "p95Ms": 251.414,
+              "p99Ms": 252.487
+            }
+          }
+        }
+      },
+      {
+        "poolMax": 16,
+        "poolWaitPeak": 64,
+        "status": "FAILED",
+        "thresholdBreaches": [
+          {
+            "scenario": "B",
+            "metric": "accept",
+            "observed": 425.752,
+            "limit": 300
+          },
+          {
+            "scenario": "D",
+            "metric": "accept",
+            "observed": 419.995,
+            "limit": 300
+          }
+        ],
+        "unexpected429": 0,
+        "httpErrorCount": 0,
+        "workload": {
+          "A": {
+            "accept": {
+              "count": 10,
+              "p50Ms": 188.426,
+              "p95Ms": 219.156,
+              "p99Ms": 219.156
+            },
+            "read": {
+              "count": 10,
+              "p50Ms": 82.785,
+              "p95Ms": 94.174,
+              "p99Ms": 94.174
+            },
+            "create": {
+              "count": 10,
+              "p50Ms": 167.522,
+              "p95Ms": 185.352,
+              "p99Ms": 185.352
+            },
+            "location": {
+              "count": 10,
+              "p50Ms": 325.348,
+              "p95Ms": 344.162,
+              "p99Ms": 344.162
+            }
+          },
+          "B": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 238.896,
+              "p95Ms": 425.752,
+              "p99Ms": 438.267
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 234.7,
+              "p95Ms": 290.144,
+              "p99Ms": 290.686
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 372.89,
+              "p95Ms": 408.479,
+              "p99Ms": 412.856
+            },
+            "location": {
+              "count": 30,
+              "p50Ms": 310.986,
+              "p95Ms": 342.785,
+              "p99Ms": 345.643
+            }
+          },
+          "D": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 344.679,
+              "p95Ms": 419.995,
+              "p99Ms": 422.328
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 207.303,
+              "p95Ms": 260.362,
+              "p99Ms": 277.662
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 266.075,
+              "p95Ms": 299.683,
+              "p99Ms": 301.23
+            },
+            "location": {
+              "count": 120,
+              "p50Ms": 133.473,
+              "p95Ms": 297.22,
+              "p99Ms": 298.831
+            }
+          }
+        }
+      },
+      {
+        "poolMax": 24,
+        "poolWaitPeak": 56,
+        "status": "FAILED",
+        "thresholdBreaches": [
+          {
+            "scenario": "B",
+            "metric": "accept",
+            "observed": 500.724,
+            "limit": 300
+          },
+          {
+            "scenario": "D",
+            "metric": "accept",
+            "observed": 375.56,
+            "limit": 300
+          }
+        ],
+        "unexpected429": 0,
+        "httpErrorCount": 0,
+        "workload": {
+          "A": {
+            "accept": {
+              "count": 10,
+              "p50Ms": 176.977,
+              "p95Ms": 200.764,
+              "p99Ms": 200.764
+            },
+            "read": {
+              "count": 10,
+              "p50Ms": 65.779,
+              "p95Ms": 85.38,
+              "p99Ms": 85.38
+            },
+            "create": {
+              "count": 10,
+              "p50Ms": 200.982,
+              "p95Ms": 210.766,
+              "p99Ms": 210.766
+            },
+            "location": {
+              "count": 10,
+              "p50Ms": 324.494,
+              "p95Ms": 336.439,
+              "p99Ms": 336.439
+            }
+          },
+          "B": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 284.791,
+              "p95Ms": 500.724,
+              "p99Ms": 510.357
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 208.175,
+              "p95Ms": 239.021,
+              "p99Ms": 252.416
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 412.137,
+              "p95Ms": 432.554,
+              "p99Ms": 433.03
+            },
+            "location": {
+              "count": 30,
+              "p50Ms": 455.362,
+              "p95Ms": 468.286,
+              "p99Ms": 472.332
+            }
+          },
+          "D": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 357.089,
+              "p95Ms": 375.56,
+              "p99Ms": 381.951
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 192.972,
+              "p95Ms": 255.839,
+              "p99Ms": 256.909
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 267.32,
+              "p95Ms": 294.9,
+              "p99Ms": 304.116
+            },
+            "location": {
+              "count": 120,
+              "p50Ms": 113.799,
+              "p95Ms": 258.963,
+              "p99Ms": 260.217
+            }
+          }
+        }
+      },
+      {
+        "poolMax": 32,
+        "poolWaitPeak": 47,
+        "status": "FAILED",
+        "thresholdBreaches": [
+          {
+            "scenario": "B",
+            "metric": "accept",
+            "observed": 636.909,
+            "limit": 300
+          },
+          {
+            "scenario": "B",
+            "metric": "create",
+            "observed": 620.775,
+            "limit": 500
+          },
+          {
+            "scenario": "B",
+            "metric": "read",
+            "observed": 364.764,
+            "limit": 300
+          },
+          {
+            "scenario": "D",
+            "metric": "accept",
+            "observed": 336.639,
+            "limit": 300
+          }
+        ],
+        "unexpected429": 0,
+        "httpErrorCount": 0,
+        "workload": {
+          "A": {
+            "accept": {
+              "count": 10,
+              "p50Ms": 178.503,
+              "p95Ms": 225.058,
+              "p99Ms": 225.058
+            },
+            "read": {
+              "count": 10,
+              "p50Ms": 90.02,
+              "p95Ms": 100.396,
+              "p99Ms": 100.396
+            },
+            "create": {
+              "count": 10,
+              "p50Ms": 202.774,
+              "p95Ms": 215.932,
+              "p99Ms": 215.932
+            },
+            "location": {
+              "count": 10,
+              "p50Ms": 368.637,
+              "p95Ms": 376.115,
+              "p99Ms": 376.115
+            }
+          },
+          "B": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 475.898,
+              "p95Ms": 636.909,
+              "p99Ms": 640.11
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 334.736,
+              "p95Ms": 364.764,
+              "p99Ms": 464.53
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 581.529,
+              "p95Ms": 620.775,
+              "p99Ms": 630.853
+            },
+            "location": {
+              "count": 30,
+              "p50Ms": 545.499,
+              "p95Ms": 560.194,
+              "p99Ms": 586.097
+            }
+          },
+          "D": {
+            "accept": {
+              "count": 30,
+              "p50Ms": 301.467,
+              "p95Ms": 336.639,
+              "p99Ms": 343.504
+            },
+            "read": {
+              "count": 50,
+              "p50Ms": 201.274,
+              "p95Ms": 235.59,
+              "p99Ms": 243.073
+            },
+            "create": {
+              "count": 50,
+              "p50Ms": 370.737,
+              "p95Ms": 433.837,
+              "p99Ms": 436.547
+            },
+            "location": {
+              "count": 120,
+              "p50Ms": 133.677,
+              "p95Ms": 290.966,
+              "p99Ms": 291.678
+            }
+          }
+        }
+      }
+    ],
+    "githubActions": {
+      "status": "PASS",
+      "thresholdBreaches": [],
+      "httpErrorCount": 0
     },
-    "peakRssBytes": 208031744,
-    "rc5Evidence": "deploy/rc5-validation/load-rc5.json",
-    "limitOfMeasurement": "Loopback Windows host with dedicated test PostgreSQL and Redis. The mixed runner disabled realtime delivery; separate Redis and Socket.IO tests measured propagation.",
-    "intentionalHttp429": "Exercised in the Redis multi-replica test; the mixed load contained legitimate traffic only.",
-    "p95HistogramUpperBoundsMs": {
-      "database_pool_wait": 200.0,
-      "auth_duration": 200.0,
-      "rate_limit_duration": 50.0,
-      "request_lock_wait": 50.0,
-      "nurse_lock_wait": 25.0,
-      "eligibility_duration": 100.0,
-      "commission_duration": 25.0,
-      "reservation_duration": 25.0,
-      "assignment_transaction_duration": 300.0,
-      "outbox_insert_duration": 25.0
-    }
-  },
-  "build": {
-    "api": "PASS",
-    "worker": "PASS",
-    "adminWeb": "PASS",
-    "dockerSmoke": "PASS",
-    "dockerArchitecture": "linux/amd64",
-    "dockerEvidence": "deploy/rc5-validation/docker-smoke.txt",
-    "sourcePackageVerification": "PASS"
+    "thresholdSource": "The supplied RC6 brief ends mid-sentence. It explicitly specifies the accept limit; create and read use the RC5 comparison limits.",
+    "defaultAPIPoolMax": 20,
+    "defaultWorkerPoolMax": 10,
+    "connectionBudget": "API replicas × API pool + worker replicas × worker pool + migration, monitoring and admin reserve",
+    "guardrails": {
+      "acceptP95Ms": 300,
+      "readP95Ms": 300,
+      "createP95Ms": 500
+    },
+    "localDefaultStatus": "FAILED"
   },
   "mobile": {
-    "mobileBuildInputCommit": "958b06dd0ac2b994351e2aec7b922b0daa65daae",
-    "mobileBuildInputsUnchangedInSourceCommit": true,
-    "apiBaseUrl": "https://tamredy.dardus.com.sy/api",
-    "appEnv": "production",
-    "demoMode": false,
-    "transport": "HTTPS API; Socket.IO negotiates secure WebSocket on the HTTPS origin",
-    "productionHttpsEmbeddedInAllAndroidBinaries": true,
-    "signingType": "debug-signed-review",
-    "android": {
-      "patient": {
-        "status": "VERIFIED_REVIEW_BUILD",
-        "versionName": "3.1.0-rc.5",
-        "versionCode": 9,
+    "buildVersionName": "3.1.0-rc.6",
+    "reviewVersionCode": 10,
+    "artifacts": [
+      {
+        "name": "tamreedy-nurse-3.1.0-rc.6-debug-signed-review.aab",
+        "path": "mobile/tamreedy-nurse-3.1.0-rc.6-debug-signed-review.aab",
+        "sha256": "7aaa7709b21ff94c302ab40370c2e9743db113f3f891f1db031828c4b69a8ab4",
+        "size": 80306670,
         "signingType": "debug-signed-review",
+        "delivery": "LOCAL_ONLY"
+      },
+      {
+        "name": "tamreedy-nurse-3.1.0-rc.6-debug-signed-review.apk",
+        "path": "mobile/tamreedy-nurse-3.1.0-rc.6-debug-signed-review.apk",
+        "sha256": "62eaa6efdc2314d7bdfba02147cdd822839b4ad1a519fef7d674107224bb27fc",
+        "size": 99490573,
+        "signingType": "debug-signed-review",
+        "delivery": "LOCAL_ONLY"
+      },
+      {
+        "name": "tamreedy-patient-3.1.0-rc.6-debug-signed-review.aab",
+        "path": "mobile/tamreedy-patient-3.1.0-rc.6-debug-signed-review.aab",
+        "sha256": "33ee5f8911f46cf2ccd693d6865b67b5714369ee603ae6bf72603c4fd4de9c46",
+        "size": 81074477,
+        "signingType": "debug-signed-review",
+        "delivery": "LOCAL_ONLY"
+      },
+      {
+        "name": "tamreedy-patient-3.1.0-rc.6-debug-signed-review.apk",
+        "path": "mobile/tamreedy-patient-3.1.0-rc.6-debug-signed-review.apk",
+        "sha256": "b4464f7b01b1a2ff901725d94989234c2fc4c8a93b9e7ac20eb834754674ebfc",
+        "size": 100441449,
+        "signingType": "debug-signed-review",
+        "delivery": "LOCAL_ONLY"
+      }
+    ],
+    "verification": {
+      "patient": {
         "applicationId": "com.tamreedy.patient",
         "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
         "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
@@ -460,27 +870,9 @@
           "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
           "com.tamreedy.patient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
           "android.permission.BLUETOOTH"
-        ],
-        "artifacts": [
-          {
-            "name": "tamreedy-patient-3.1.0-rc.5-debug-signed-review.apk",
-            "size": 100441453,
-            "sha256": "c81c0de282acbeb537aadfe1ed881ceab1b60b334e1b1ea5e25061ef1f0c0256",
-            "path": "mobile/tamreedy-patient-3.1.0-rc.5-debug-signed-review.apk"
-          },
-          {
-            "name": "tamreedy-patient-3.1.0-rc.5-debug-signed-review.aab",
-            "size": 81071087,
-            "sha256": "92e9582ac8dd487fa369ec97de24a13230e1a71ecb47a5f5b646168b92987175",
-            "path": "mobile/tamreedy-patient-3.1.0-rc.5-debug-signed-review.aab"
-          }
         ]
       },
       "nurse": {
-        "status": "VERIFIED_REVIEW_BUILD",
-        "versionName": "3.1.0-rc.5",
-        "versionCode": 9,
-        "signingType": "debug-signed-review",
         "applicationId": "com.tamreedy.nurse",
         "evidence": "APK signature and metadata; AAB JAR signature; package Firebase client matched",
         "signerCertificateSha256": "39dcf10be4f422cccd52e5dd0a9b38f3c9f586b145ce54bd7f1db3379e936641",
@@ -506,39 +898,33 @@
           "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
           "com.tamreedy.nurse.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
           "android.permission.BLUETOOTH"
-        ],
-        "artifacts": [
-          {
-            "name": "tamreedy-nurse-3.1.0-rc.5-debug-signed-review.apk",
-            "size": 99490577,
-            "sha256": "63c2b92d72fa8953ae69723e06ccdfe0baadd58ed7746c3b1aa4d3fc1c2ec34a",
-            "path": "mobile/tamreedy-nurse-3.1.0-rc.5-debug-signed-review.apk"
-          },
-          {
-            "name": "tamreedy-nurse-3.1.0-rc.5-debug-signed-review.aab",
-            "size": 80288966,
-            "sha256": "829688f4295a75cc385cb401422f6ba25224a95909abe03499a5d08749270661",
-            "path": "mobile/tamreedy-nurse-3.1.0-rc.5-debug-signed-review.aab"
-          }
         ]
       }
     },
+    "physicalAndroidStartup": [
+      {
+        "status": "STARTED",
+        "applicationId": "com.tamreedy.patient",
+        "androidApi": "28",
+        "versionCode": 10,
+        "version": "3.1.0-rc.6"
+      },
+      {
+        "status": "STARTED",
+        "applicationId": "com.tamreedy.nurse",
+        "androidApi": "28",
+        "versionCode": 10,
+        "version": "3.1.0-rc.6"
+      }
+    ],
+    "firebaseRealDevice": "BLOCKED",
+    "webrtcAudioRealDevice": "BLOCKED",
     "iosBuild": "NOT_RUN",
-    "realFirebase": "BLOCKED",
-    "realWebRtcAudio": "BLOCKED"
+    "deliveryDecision": "Android builds containing embedded Firebase client configuration remain local."
   },
+  "operationalStatus": "ENGINEERING_REVIEW",
   "remainingBlockers": [
-    "The performance gate remains failed. B accept P95 397.878 ms >= 300 ms",
-    "Store signing credentials were unavailable. Any Android output uses the local Debug signing certificate for engineering review.",
-    "No Android phones were available through ADB. End-to-end Firebase notifications, GPS, cross-network WebRTC audio, TURN relay, ICE recovery, and lock-screen behavior are blocked.",
-    "Independent review has not been performed. Additional item-specific checks are listed in RC5_FIX_MATRIX.json."
-  ],
-  "realDeviceGate": {
-    "status": "BLOCKED",
-    "adbDevices": 0,
-    "fcm": "BLOCKED",
-    "turn": "BLOCKED",
-    "crossNetworkAudio": "BLOCKED",
-    "iceRestart": "BLOCKED"
-  }
+    "Independent release review and real device verification remain pending.",
+    "Default local workload missed the performance gate."
+  ]
 }
