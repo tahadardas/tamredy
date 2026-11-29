@@ -9,15 +9,20 @@ export function decodeRedisLocation(value) {
   };
   return validLocation(location,Infinity,Infinity) ? location : null;
 }
+export function locationRejection(value,maxAgeSeconds=120,maxAccuracyMeters=100,now=Date.now()) {
+  if (!value || !Number.isFinite(value.latitude) || Math.abs(value.latitude)>90 ||
+      !Number.isFinite(value.longitude) || Math.abs(value.longitude)>180) return 'LOCATION_REQUIRED';
+  const captured=value.capturedAt.getTime(), received=value.recordedAt.getTime();
+  if (!Number.isFinite(captured) || !Number.isFinite(received) ||
+      now-Math.min(captured,received)>maxAgeSeconds*1000 || Math.max(captured,received)>now+30000) {
+    return 'LOCATION_STALE';
+  }
+  if (!Number.isFinite(value.accuracyMeters) || value.accuracyMeters<0 ||
+      value.accuracyMeters>maxAccuracyMeters) return 'LOCATION_INACCURATE';
+  return null;
+}
 export function validLocation(value,maxAgeSeconds=120,maxAccuracyMeters=100,now=Date.now()) {
-  return Number.isFinite(value.latitude) && Math.abs(value.latitude)<=90
-    && Number.isFinite(value.longitude) && Math.abs(value.longitude)<=180
-    && Number.isFinite(value.accuracyMeters) && value.accuracyMeters>=0
-    && value.accuracyMeters<=maxAccuracyMeters
-    && Number.isFinite(value.capturedAt.getTime()) && Number.isFinite(value.recordedAt.getTime())
-    && now-value.capturedAt.getTime()<=maxAgeSeconds*1000
-    && now-value.recordedAt.getTime()<=maxAgeSeconds*1000
-    && value.capturedAt.getTime()<=now+30000 && value.recordedAt.getTime()<=now+30000;
+  return locationRejection(value,maxAgeSeconds,maxAccuracyMeters,now)===null;
 }
 export async function readLiveLocation({nurseId,redis,db,redisEnabled,allowPostgresFallback}) {
   if (redisEnabled) {
@@ -34,7 +39,7 @@ export async function readLiveLocation({nurseId,redis,db,redisEnabled,allowPostg
   const row=result.rows[0];
   if (!row || row.latitude==null || row.longitude==null) return null;
   return {latitude:Number(row.latitude),longitude:Number(row.longitude),
-    accuracyMeters:Number(row.accuracy_m??9999),recordedAt:new Date(row.received_at??row.recorded_at),
+    accuracyMeters:row.accuracy_m==null?NaN:Number(row.accuracy_m),recordedAt:new Date(row.received_at??row.recorded_at),
     capturedAt:new Date(row.captured_at??row.recorded_at),
     sequenceNumber:row.sequence_number==null?null:Number(row.sequence_number),sessionId:row.session_id??null,source:'postgres'};
 }

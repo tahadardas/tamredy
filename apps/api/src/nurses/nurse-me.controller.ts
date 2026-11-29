@@ -1,4 +1,5 @@
-import { Controller, Get, Optional, Query, Request, UseGuards } from '@nestjs/common';
+import {locationRejection} from '../../../../packages/backend-policy/live-location.mjs';
+import { ServiceUnavailableException, Controller, Get, Optional, Query, Request, UseGuards } from '@nestjs/common';
 import { AuthGuard, AuthRequest, requireRole } from '../auth/auth.guard.js';
 import { DbService } from '../db/db.service.js';
 import { missing } from '../common/errors.js';
@@ -89,9 +90,8 @@ export class NurseMeController {
     requireRole(r.user!, 'NURSE');
     const n = await this.db.query(`SELECT n.id, n.verified, n.availability_intent, n.work_status, n.last_heartbeat_at,
         EXTRACT(EPOCH FROM (now() - n.last_heartbeat_at))::int AS heartbeat_age_s,
-        nl.accuracy_m, EXTRACT(EPOCH FROM (now() - nl.recorded_at))::int AS location_age_s
+        n.id AS nurse_id
       FROM nurses n
-      LEFT JOIN nurse_locations nl ON nl.nurse_id = n.id
       WHERE n.user_id = $1`, [r.user!.id]);
     if (!n.rowCount) missing();
     const row = n.rows[0];
@@ -118,21 +118,20 @@ export class NurseMeController {
     const active = await this.db.query(`SELECT 1 FROM request_assignments a JOIN care_requests cr ON cr.id=a.request_id WHERE a.nurse_id=$1 AND a.status='ACTIVE' AND cr.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE')`, [nurseId]);
     const hasActiveAssignment = (active.rowCount ?? 0) > 0;
 
-    // BUG-033 / BUG-037: Read Redis-first live location when available, fallback to Postgres snapshot
-    const liveLoc = this.liveLocationRead
-      ? await this.liveLocationRead.getNurseLocation(nurseId).catch(() => null)
-      : null;
-    const effectiveLocationAgeS = liveLoc
-      ? Math.max(0, Math.floor((Date.now() - liveLoc.recordedAt.getTime()) / 1000))
-      : (this.liveLocationRead ? null : row.location_age_s);
-    const effectiveAccuracyM = liveLoc ? liveLoc.accuracyMeters : (row.accuracy_m !== null && row.accuracy_m !== undefined ? Number(row.accuracy_m) : null);
-
-    const isHeartbeatFresh = row.heartbeat_age_s !== null && row.heartbeat_age_s <= maxHeartbeatAgeSeconds;
-    const hasLocation = effectiveLocationAgeS !== null;
-    const isLocationFresh = hasLocation
-      && Number(effectiveLocationAgeS) <= maxLocationAgeSeconds
-      && (effectiveAccuracyM === null || Number(effectiveAccuracyM) <= maxLocationAccuracyMeters);
-    const isLocationAccurate = effectiveAccuracyM === null ? hasLocation : Number(effectiveAccuracyM) <= maxLocationAccuracyMeters;
+    let locationUnavailable=false;
+    const liveLoc=await this.liveLocationRead?.getNurseLocation(nurseId,undefined,r.user!.deviceSessionId).catch(error=>{
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      locationUnavailable=true;
+      return null;
+    });
+    const locationReason=locationUnavailable?'LIVE_LOCATION_UNAVAILABLE':
+      locationRejection(liveLoc??null,maxLocationAgeSeconds,maxLocationAccuracyMeters);
+    const effectiveLocationAgeS=liveLoc
+      ? Math.max(0,Math.floor((Date.now()-Math.min(liveLoc.capturedAt.getTime(),liveLoc.recordedAt.getTime()))/1000)) : null;
+    const effectiveAccuracyM=liveLoc && Number.isFinite(liveLoc.accuracyMeters)?liveLoc.accuracyMeters:null;
+    const isHeartbeatFresh=row.heartbeat_age_s!==null && row.heartbeat_age_s<=maxHeartbeatAgeSeconds;
+    const isLocationFresh=locationReason===null;
+    const isLocationAccurate=effectiveAccuracyM!==null && effectiveAccuracyM>=0 && effectiveAccuracyM<=maxLocationAccuracyMeters;
 
     const unmet: string[] = [];
     let calculatedStatus = 'READY';
@@ -156,13 +155,16 @@ export class NurseMeController {
       unmet.push('استقبال الطلبات موقوف حتى تسوية الالتزامات المالية');
     } else if (row.availability_intent !== 'AVAILABLE') {
       calculatedStatus = 'OFFLINE';
-    } else if (!hasLocation) {
-      calculatedStatus = 'LOCATION_REQUIRED';
+    } else if (locationReason==='LIVE_LOCATION_UNAVAILABLE') {
+      calculatedStatus = locationReason;
+      unmet.push('تعذّر التحقق من الموقع المعتمد. حاول مجددًا.');
+    } else if (locationReason==='LOCATION_REQUIRED') {
+      calculatedStatus = locationReason;
       unmet.push('يرجى تمكين أذونات وخدمة الموقع الجغرافي');
-    } else if (Number(effectiveLocationAgeS) > maxLocationAgeSeconds) {
+    } else if (locationReason==='LOCATION_STALE') {
       calculatedStatus = 'LOCATION_STALE';
       unmet.push('إحداثيات الموقع قديمة؛ يرجى تحديث الموقع الجغرافي');
-    } else if (!isLocationAccurate) {
+    } else if (locationReason==='LOCATION_INACCURATE') {
       calculatedStatus = 'LOCATION_INACCURATE';
       unmet.push('دقة تحديد الموقع غير كافية لاستقبال الطلبات');
     } else if (!isHeartbeatFresh) {
@@ -174,13 +176,13 @@ export class NurseMeController {
     const generalReasonCodes = [
       ...(!row.verified?['NURSE_NOT_VERIFIED']:[]),...(!credentialsApproved?['LICENSE_MISSING_OR_EXPIRED']:[]),
       ...(skillsCount===0?['MISSING_REQUIRED_SKILLS']:[]),
-      ...(!hasLocation?['LOCATION_REQUIRED']:!isLocationFresh?['LOCATION_STALE']:[]),
-      ...(!isLocationAccurate?['LOCATION_INACCURATE']:[]),...(!isHeartbeatFresh?['HEARTBEAT_STALE']:[]),
+      ...(!isHeartbeatFresh?['HEARTBEAT_STALE']:[]),
       ...(hasActiveAssignment?['NURSE_HAS_ACTIVE_EXECUTION']:[]),
     ];
     const eligibilityReasonCodes = [...new Set([
       ...(requestEligibility?.reasons.map(reason => reason.code) ?? generalReasonCodes),
       ...financialAccount.reasonCodes,
+      ...(locationReason?[locationReason]:[]),
     ])];
     const canReceiveOffers = eligibilityReasonCodes.length===0 && calculatedStatus === 'READY';
 
