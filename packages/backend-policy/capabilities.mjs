@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-export const RELEASE_VERSION = '3.1.0-rc.4';
+export const RELEASE_VERSION = '3.1.0-rc.5';
 
 /** One configuration policy consumed by API and worker. No defaults enable optional features. */
 export function featureCapabilities(env = process.env) {

@@ -2,7 +2,7 @@ name: Production release gate
 on:
   workflow_dispatch:
   push:
-    branches: [feature/tamreedy-rc4-release-gate]
+    branches: [feature/tamreedy-rc5-runtime-closure]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   backend:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc5-gate]')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -67,12 +67,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tamreedy-rc4-backend-evidence
+          name: tamreedy-rc5-backend-evidence
           path: |
             backend-results.txt
             docs/rc2-evidence/socket-load-500.json
   flutter:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc5-gate]')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -88,7 +88,7 @@ jobs:
             (cd "$package" && flutter pub get && flutter analyze --no-pub && flutter test --no-pub)
           done
   release-package:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-gate]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc5-gate]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -103,24 +103,24 @@ jobs:
         env:
           POSTGRES_PASSWORD: synthetic-postgres
           REDIS_PASSWORD: synthetic-redis
-          JWT_SECRET: synthetic-rc4-fixture-not-a-credential
+          JWT_SECRET: synthetic-rc5-fixture-not-a-credential
           DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
           ALLOWED_ORIGINS: https://test.invalid
           TURN_REALM: turn.test.invalid
           TURN_EXTERNAL_IP: 192.0.2.1
           TURN_SHARED_SECRET: synthetic-turn
-          TURN_TLS_DIR: /tmp/rc4-synthetic-turn
+          TURN_TLS_DIR: /tmp/rc5-synthetic-turn
           TURN_URLS: turns:turn.test.invalid:5349
-          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc4-synthetic-fcm.json
+          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc5-synthetic-fcm.json
           LIVE_LOCATION_REDIS_ENABLED: 'true'
           LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
           OPEN_MARKETPLACE_ENABLED: 'true'
           OPEN_DISPATCH_ENABLED: 'true'
           PUSH_ENABLED: 'true'
           VOICE_ENABLED: 'false'
-          TAMREEDY_API_IMAGE: tamreedy-api:rc4-000000000000
-          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc4-000000000000
-          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc4-000000000000
+          TAMREEDY_API_IMAGE: tamreedy-api:rc5-000000000000
+          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc5-000000000000
+          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc5-000000000000
         run: |
           printf '%s\n' '{"project_id":"fixture","client_email":"fixture@test.invalid","private_key":"synthetic"}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           compose=(docker compose -p tamreedy -f infra/docker/docker-compose.prod.yml -f infra/docker/release/images.override.yml)
@@ -131,8 +131,8 @@ jobs:
           fi
       - name: Build and verify source archives from this commit
         run: |
-          out="$RUNNER_TEMP/rc4-transfer"
-          extracted="$RUNNER_TEMP/rc4-extracted"
+          out="$RUNNER_TEMP/rc5-transfer"
+          extracted="$RUNNER_TEMP/rc5-extracted"
           python3 scripts/package-rc3-source.py "$PWD" "$out" "$GITHUB_SHA" source-build
           mkdir "$extracted"
           cd "$out"
@@ -142,29 +142,29 @@ jobs:
           python3 "$extracted/infra/docker/release/release-checks.py" bundle "$out/RELEASE_MANIFEST.json" "$extracted" "$out"
       - uses: actions/upload-artifact@v4
         with:
-          name: tamreedy-rc4-server-source
+          name: tamreedy-rc5-server-source
           path: |
-            ${{ runner.temp }}/rc4-transfer/tamreedy-server.tar.gz
-            ${{ runner.temp }}/rc4-transfer/tamreedy-server.zip
-            ${{ runner.temp }}/rc4-transfer/RELEASE_MANIFEST.json
-            ${{ runner.temp }}/rc4-transfer/SHA256SUMS.txt
+            ${{ runner.temp }}/rc5-transfer/tamreedy-server.tar.gz
+            ${{ runner.temp }}/rc5-transfer/tamreedy-server.zip
+            ${{ runner.temp }}/rc5-transfer/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc5-transfer/SHA256SUMS.txt
           if-no-files-found: error
   docker-smoke:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc4-docker]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc5-gate]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       POSTGRES_PASSWORD: isolated-postgres
       REDIS_PASSWORD: isolated-redis
-      JWT_SECRET: synthetic-rc4-docker-fixture-only
+      JWT_SECRET: synthetic-rc5-docker-fixture-only
       DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
       ALLOWED_ORIGINS: https://test.invalid
       TURN_REALM: turn.test.invalid
       TURN_EXTERNAL_IP: 192.0.2.1
       TURN_SHARED_SECRET: synthetic-turn
-      TURN_TLS_DIR: /tmp/rc4-docker-turn
+      TURN_TLS_DIR: /tmp/rc5-docker-turn
       TURN_URLS: turns:turn.test.invalid:5349
-      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc4-docker-fcm.json
+      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc5-docker-fcm.json
       LIVE_LOCATION_REDIS_ENABLED: 'true'
       LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
       SCHEDULED_VISITS_ENABLED: 'true'
@@ -175,15 +175,13 @@ jobs:
       VOICE_ENABLED: 'false'
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'push' && github.event.before || github.sha }}
       - name: Build and start release containers on isolated Linux
         run: |
           set -euo pipefail
           mkdir -p "$TURN_TLS_DIR"
           printf '%s\n' '{}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           source_commit=$(git rev-parse HEAD)
-          tag="rc4-${source_commit:0:12}"
+          tag="rc5-${source_commit:0:12}"
           export "TAMREEDY_API_IMAGE=tamreedy-api:$tag"
           export "TAMREEDY_WORKER_IMAGE=tamreedy-worker:$tag"
           export "TAMREEDY_ADMIN_IMAGE=tamreedy-admin:$tag"
@@ -199,10 +197,10 @@ jobs:
           curl -fsS --retry 10 --retry-all-errors http://127.0.0.1:8080/ > /dev/null
           "${compose[@]}" exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping' | grep -qx PONG
           "${compose[@]}" ps
-          printf 'Source %s\n' "$source_commit" > "$RUNNER_TEMP/rc4-docker.txt"
+          printf 'Source %s\n' "$source_commit" > "$RUNNER_TEMP/rc5-docker.txt"
           docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Os}}/{{.Architecture}}' \
-            "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/rc4-docker.txt"
+            "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/rc5-docker.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: tamreedy-rc4-docker-smoke-evidence
-          path: ${{ runner.temp }}/rc4-docker.txt
+          name: tamreedy-rc5-docker-smoke-evidence
+          path: ${{ runner.temp }}/rc5-docker.txt

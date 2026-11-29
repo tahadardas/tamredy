@@ -9,7 +9,7 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASE_VERSION = "3.1.0-rc.4"
+RELEASE_VERSION = "3.1.0-rc.5"
 OPERATIONAL_CURRENCY = "SYP_NEW"
 
 
@@ -122,7 +122,7 @@ def validate_compose(data, expected_uploads):
     check(volume_name == expected_uploads, "Release would use a different encrypted uploads volume")
     api, worker = (services[key]["environment"] for key in ("api", "worker"))
     check(api.get("TAMREEDY_RELEASE") == worker.get("TAMREEDY_RELEASE") == RELEASE_VERSION,
-          "API/Worker release version differs from RC4")
+          "API/Worker release version differs from RC5")
     check(api.get("ACCOUNTING_CURRENCY_CODE") == worker.get("ACCOUNTING_CURRENCY_CODE") == OPERATIONAL_CURRENCY,
           "Accounting currency differs from the supported operational cash currency")
     flags = ("LIVE_LOCATION_REDIS_ENABLED", "LOCATION_POSTGRES_FALLBACK_ENABLED", "SCHEDULED_VISITS_ENABLED",
