@@ -104,11 +104,13 @@ class OfferStore extends ChangeNotifier {
     final now = DateTime.now();
     final validIncoming = <TypedNurseOffer>[];
     final validIds = <String>{};
+    final rawByOfferId = <String, Map<String, dynamic>>{};
 
     for (final entry in rawOffers) {
       if (entry is! Map) continue;
-      final parsed = TypedNurseOffer.fromJson(Map<String, dynamic>.from(entry));
-      if (parsed.offerId.isEmpty || _closedOfferIds.contains(parsed.offerId)) continue;
+      final raw = Map<String, dynamic>.from(entry);
+      final parsed = TypedNurseOffer.fromJson(raw);
+      if (parsed.offerId.isEmpty || parsed.requestId.isEmpty || _closedOfferIds.contains(parsed.offerId)) continue;
       final offset = parsed.serverNow.difference(now);
       final remaining = parsed.remainingFrom(now, offset);
       if (!kDemoMode && remaining <= Duration.zero) {
@@ -119,6 +121,7 @@ class OfferStore extends ChangeNotifier {
       serverOffset = offset;
       validIncoming.add(parsed);
       validIds.add(parsed.offerId);
+      rawByOfferId[parsed.offerId] = raw;
     }
 
     // BUG-032: Remove all offers no longer open on server immediately (never leave stale offers open)
@@ -177,7 +180,17 @@ class OfferStore extends ChangeNotifier {
         'طلب زيارة جديد في ${next.area}',
         '${next.serviceTitle} — حصتك ${next.formattedNurseShare}',
         remaining.inSeconds.clamp(2, 60),
-        data: Map<String, dynamic>.from(rawOffers.first as Map),
+        data: {
+          'eventType': 'offer.created',
+          'offerId': next.offerId,
+          'requestId': next.requestId,
+          'expiresAt': next.expiresAt.toUtc().toIso8601String(),
+          'recipientUserId': rawByOfferId[next.offerId]?['recipientUserId'],
+          'recipientRole': 'NURSE',
+          'targetApp': 'NURSE_APP',
+          'deepLink': 'tamreedy://nurse/offers/${next.offerId}',
+          if (rawByOfferId[next.offerId]?['eventId'] != null) 'eventId': rawByOfferId[next.offerId]!['eventId'],
+        },
       ),
     );
     notifyListeners();

@@ -27,6 +27,7 @@ export class DispatchService {
 
   async offersForUser(userId: string) {
     const results = await this.db.query(`SELECT o.id,o.request_id,o.expires_at,o.wave_no,statement_timestamp() AS server_now,
+      n.user_id AS "recipientUserId",
       s.title_ar,s.code AS service_code,coalesce(items.minutes,s.expected_minutes) AS expected_minutes,
       round(ST_Distance(nl.location,cr.location))::integer AS distance_m,
       cr.price_amount,cr.currency_code,cr.commission_bps,
