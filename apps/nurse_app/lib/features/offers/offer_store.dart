@@ -32,6 +32,7 @@ class OfferStore extends ChangeNotifier {
   String? error;
   Timer? _expiryTimer;
   int _sessionGen = 0;
+  int _commitmentGen = 0;
 
   void resetForSessionChange() {
     _sessionGen++;
@@ -150,6 +151,11 @@ class OfferStore extends ChangeNotifier {
 
     final next = validIncoming.first;
     if (activeOffer?.offerId == next.offerId) {
+      if (_actingOfferId == null) {
+        activeOffer = next;
+        _scheduleExpiryCheck(next.remainingFrom(now, serverOffset));
+        unawaited(_refreshCommitment(next.offerId));
+      }
       notifyListeners();
       return;
     }
@@ -165,14 +171,7 @@ class OfferStore extends ChangeNotifier {
     commitmentWarning = null;
     final remaining = next.remainingFrom(now, serverOffset);
     _scheduleExpiryCheck(remaining);
-    if (!kDemoMode) {
-      api.getMap('/v1/nurse/offers/${next.offerId}/commitment').then((c) {
-        if (activeOffer?.offerId == next.offerId) {
-          commitmentWarning = c;
-          notifyListeners();
-        }
-      }).catchError((_) {});
-    }
+    unawaited(_refreshCommitment(next.offerId));
 
     OfferAlarm.show(
       AlarmData(
@@ -194,6 +193,20 @@ class OfferStore extends ChangeNotifier {
       ),
     );
     notifyListeners();
+  }
+
+  Future<void> _refreshCommitment(String offerId) async {
+    if (kDemoMode) return;
+    final session = _sessionGen;
+    final refresh = ++_commitmentGen;
+    try {
+      final value = await api.getMap('/v1/nurse/offers/$offerId/commitment');
+      if (session != _sessionGen || refresh != _commitmentGen || activeOffer?.offerId != offerId) return;
+      commitmentWarning = value;
+      notifyListeners();
+    } catch (_) {
+      debugPrint('Offer commitment information could not be refreshed');
+    }
   }
 
   void triggerDemoOffer() {
