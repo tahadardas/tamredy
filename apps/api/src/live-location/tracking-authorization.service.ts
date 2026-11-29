@@ -1,3 +1,4 @@
+import { validLocation, type LocationFix } from '../../../../packages/backend-policy/live-location.mjs';
 import { Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 
@@ -11,9 +12,10 @@ export interface TrackingRecipient {
 export class TrackingAuthorizationService {
   constructor(private readonly db: DbService) {}
 
-  async recipient(nurseId: string, assignmentId?: string): Promise<TrackingRecipient | null> {
+  async recipient(nurseId: string, location: LocationFix, assignmentId?: string): Promise<TrackingRecipient | null> {
     const result = await this.db.query(
-      `SELECT r.id AS request_id,a.id AS assignment_id,r.requester_user_id AS patient_user_id
+      `SELECT r.id AS request_id,a.id AS assignment_id,r.requester_user_id AS patient_user_id,
+         coalesce(r.search_max_location_seconds,120) AS max_age,coalesce(r.search_max_accuracy_meters,100) AS max_accuracy
        FROM request_assignments a
        JOIN care_requests r ON r.id=a.request_id
        WHERE a.nurse_id=$1 AND a.status='ACTIVE' AND r.status='EN_ROUTE'
@@ -21,11 +23,12 @@ export class TrackingAuthorizationService {
        ORDER BY a.accepted_at DESC LIMIT 1`,
       [nurseId, assignmentId ?? null],
     );
-    if (!result.rowCount) return null;
+    const row=result.rows[0];
+    if (!row || !validLocation(location,Number(row.max_age),Number(row.max_accuracy))) return null;
     return {
-      requestId: result.rows[0].request_id,
-      assignmentId: result.rows[0].assignment_id,
-      patientUserId: result.rows[0].patient_user_id,
+      requestId: row.request_id,
+      assignmentId: row.assignment_id,
+      patientUserId: row.patient_user_id,
     };
   }
 }

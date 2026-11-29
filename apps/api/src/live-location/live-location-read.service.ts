@@ -4,6 +4,8 @@ import { DbService } from '../db/db.service.js';
 import { decodeRedisLocation, readLiveLocation, validLocation } from '../../../../packages/backend-policy/live-location.mjs';
 import { GeoIndexService } from './geo-index.service.js';
 
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export interface LiveLocationSnapshot {
   latitude: number;
   longitude: number;
@@ -41,7 +43,7 @@ export class LiveLocationReadService {
     try {
       const location=await readLiveLocation({nurseId,redis:this.geo.connection,db:client??this.db,
         redisEnabled:this.geo.active,allowPostgresFallback:process.env.LOCATION_POSTGRES_FALLBACK_ENABLED==='true'});
-      return location?.sessionId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(location.sessionId) ? location : null;
+      return location?.sessionId && uuid.test(location.sessionId) ? location : null;
     } catch {
       throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
     }
@@ -77,7 +79,7 @@ export class LiveLocationReadService {
           replies.forEach(([error,hash],index)=>{
             if (error) throw error;
             const location=decodeRedisLocation((hash??{}) as Record<string,string>);
-            if (location && location.sessionId && /^[a-f0-9-]{36}$/i.test(location.sessionId)) locations.set(batch[index]!,location);
+            if (location && location.sessionId && uuid.test(location.sessionId)) locations.set(batch[index]!,location);
           });
         }
         if (!locations.size) return locations;

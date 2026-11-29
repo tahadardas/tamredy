@@ -154,7 +154,7 @@ export class DispatchService {
     return {status:'DECLINED'};
   }
 
-  private async estimateDeparture(userId: string, assignmentId: string) {
+  private async estimateDeparture(userId: string, assignmentId: string, deviceSessionId?:string) {
     if (!this.liveLocationRead) return null;
     const row = (await this.db.query(`SELECT n.id AS nurse_id,r.id AS request_id,
         coalesce(r.search_max_location_seconds,120) AS max_age_s,
@@ -164,7 +164,7 @@ export class DispatchService {
       JOIN nurses n ON n.id=a.nurse_id AND n.user_id=$1
       WHERE a.id=$2 AND a.status IN ('ACTIVE','RESERVED')`,[userId,assignmentId])).rows[0];
     if (!row) return null;
-    const location = await this.liveLocationRead.getNurseLocation(row.nurse_id).catch(error => {
+    const location = await this.liveLocationRead.getNurseLocation(row.nurse_id,undefined,deviceSessionId).catch(error => {
       if (error instanceof ServiceUnavailableException) return null;
       throw error;
     });
@@ -194,13 +194,13 @@ export class DispatchService {
       complete:{from:'IN_SERVICE',to:'COMPLETED',nurse:'AVAILABLE'},
     } as const;
     const target=specs[action];
-    const estimate = action === 'depart' ? await this.estimateDeparture(userId, assignmentId) : null;
+    const estimate = action === 'depart' ? await this.estimateDeparture(userId, assignmentId, options?.deviceSessionId) : null;
     const result = await this.db.transaction(async c => {
       const assignmentLookup=await c.query(`SELECT a.request_id,a.nurse_id FROM request_assignments a
         JOIN nurses n ON n.id=a.nurse_id WHERE a.id=$1 AND n.user_id=$2`,[assignmentId,userId]);
       if(!assignmentLookup.rowCount) missing();
       const {request_id:requestId,nurse_id:nurseId}=assignmentLookup.rows[0];
-      const rr=await c.query('SELECT id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
+      const rr=await c.query('SELECT id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m,search_max_location_seconds,search_max_accuracy_meters FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
       const request=rr.rows[0];
       await c.query('SELECT id FROM nurses WHERE id=$1 FOR UPDATE',[nurseId]);
       const assignment=await c.query(`SELECT id,status,commission_policy_snapshot,
@@ -264,8 +264,9 @@ export class DispatchService {
           const overrideReason=options?.geofenceOverrideReason?.trim();
           if (!overrideReason || overrideReason.length<5) conflict('ARRIVAL_GEOFENCE_FAILED');
           const detail=JSON.stringify({reason:overrideReason,assignmentId,distanceMeters:Math.round(distanceM),
-            accuracyMeters:liveLoc.accuracyMeters,capturedAt:liveLoc.capturedAt.toISOString(),
-            receivedAt:liveLoc.recordedAt.toISOString()});
+            accuracyMeters:liveLoc.accuracyMeters,
+            capturedAt:Number.isFinite(liveLoc.capturedAt.getTime())?liveLoc.capturedAt.toISOString():null,
+            receivedAt:Number.isFinite(liveLoc.recordedAt.getTime())?liveLoc.recordedAt.toISOString():null});
           await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
             VALUES($1,$2,'visit.arrival.geofence_override',$3::jsonb)`,[requestId,userId,detail]);
           await c.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
@@ -274,14 +275,25 @@ export class DispatchService {
       }
       if (action === 'start') {
         const eligibility = await this.eligibility.evaluate(nurseId, requestId, { context: 'START' }, c);
-        if (!eligibility.eligible) conflict(eligibility.reasons[0]?.code ?? 'NURSE_NOT_ELIGIBLE');
+        if (!eligibility.eligible) {
+          const code=eligibility.reasons[0]?.code??'NURSE_NOT_ELIGIBLE';
+          if (code==='LIVE_LOCATION_UNAVAILABLE') throw new ServiceUnavailableException({code});
+          conflict(code);
+        }
       }
       if (action === 'depart') {
-        if (request.booking_mode==='SCHEDULED' && estimate && estimate.requestId===requestId && estimate.location) {
-          await snapshotTravelDistance(c,requestId,estimate.location,request.version);
+        let approvedEstimate=estimate && estimate.requestId===requestId && validLocation(estimate.location,
+          request.search_max_location_seconds??120,request.search_max_accuracy_meters??100) ? estimate : null;
+        if (approvedEstimate) {
+          const session=await c.query(`SELECT 1 FROM device_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+          [approvedEstimate.location.sessionId,userId]);
+          if (!session.rowCount) approvedEstimate=null;
         }
-        const duration = estimate?.duration ?? null;
-        const provider = estimate?.provider ?? null;
+        if (request.booking_mode==='SCHEDULED' && approvedEstimate) {
+          await snapshotTravelDistance(c,requestId,approvedEstimate.location,request.version);
+        }
+        const duration = approvedEstimate?.duration ?? null;
+        const provider = approvedEstimate?.provider ?? null;
         await c.query(`UPDATE request_assignments SET departed_at=statement_timestamp(),
           eta_reference_at=statement_timestamp(), eta_version=1,
           eta_duration_seconds=$2::integer,

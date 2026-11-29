@@ -1,3 +1,4 @@
+import {TrackingAuthorizationService} from '../dist/live-location/tracking-authorization.service.js';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -165,4 +166,14 @@ test('RC5 financial positions separate outstanding dues, held credit and prepaid
   assert.equal(Number(hybrid.available_credit),70);
   assert.equal(Number(hybrid.outstanding_dues),0);
   assert.ok((await inspect('PREPAID',40,10,0,0,0,1)).reason_codes.includes('UNCOVERED_COMMISSION'));
+});
+
+test('RC5 live patient tracking enforces the request accuracy and freshness policy',async()=>{
+  const track=new TrackingAuthorizationService({async query(){return {rows:[{
+    request_id:'r',assignment_id:'a',patient_user_id:'p',max_age:30,max_accuracy:20,
+  }]};}});
+  const point={latitude:33.5,longitude:36.25,accuracyMeters:15,capturedAt:new Date(),recordedAt:new Date()};
+  assert.deepEqual(await track.recipient('n',point),{requestId:'r',assignmentId:'a',patientUserId:'p'});
+  assert.equal(await track.recipient('n',{...point,accuracyMeters:25}),null);
+  assert.equal(await track.recipient('n',{...point,capturedAt:new Date(Date.now()-40_000)}),null);
 });
