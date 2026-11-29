@@ -6,6 +6,7 @@ import { transitionRequest, type RequestStatus, type RequestTransitionActor } fr
 import { fromMinor,toMinor } from '../wallet/ledger.service.js';
 import { closeOpenOffers } from './offer-outbox.js';
 import { NurseEligibilityEngine } from './nurse-eligibility.engine.js';
+import { snapshotTravelDistance } from './travel-distance.js';
 
 interface AssignmentRequestSnapshot {
   id: string;
@@ -51,6 +52,9 @@ export class AssignmentOrchestrator {
       excludeRequestId: input.request.id,
     }, client);
     if (!eligibility.eligible) conflict(eligibility.reasons[0]?.code ?? 'NURSE_NOT_ELIGIBLE');
+    if (eligibility.acceptedLocationSnapshot) {
+      await snapshotTravelDistance(client,input.request.id,eligibility.acceptedLocationSnapshot,input.request.version);
+    }
 
     const currencyCode = input.request.currency_code;
     if (!currencyCode) conflict('CURRENCY_CODE_REQUIRED');

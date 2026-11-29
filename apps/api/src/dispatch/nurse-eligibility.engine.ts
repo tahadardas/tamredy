@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { locationPolicyPayload } from '../../../../packages/backend-policy/live-location.mjs';
-import { LiveLocationReadService } from '../live-location/live-location-read.service.js';
+import { LiveLocationReadService, type LiveLocationSnapshot } from '../live-location/live-location-read.service.js';
 import { DbService } from '../db/db.service.js';
 
 export type EligibilityContext = 'BROWSE' | 'OFFER' | 'PROPOSAL' | 'ACCEPT' | 'ASSIGN' | 'DEPART' | 'START';
@@ -15,6 +15,7 @@ export interface EligibilityReason {
 export interface NurseEligibilityResult {
   eligible: boolean;
   reasons: EligibilityReason[];
+  acceptedLocationSnapshot?: LiveLocationSnapshot;
 }
 
 interface Queryable {
@@ -48,7 +49,8 @@ export class NurseEligibilityEngine {
     const proposedStart=options.proposedStart ?? (request.booking_mode==='INSTANT' ? new Date() : null);
     const proposedEnd=options.proposedEnd ?? (proposedStart ? new Date(proposedStart.getTime()+Number(request.expected_minutes??30)*60000) : null);
     const useLocation = this.locations && options.context !== 'DEPART';
-    const live=useLocation ? locationPolicyPayload(await this.locations!.getNurseLocation(nurseId,client).catch(()=>null)) : null;
+    const snapshot=useLocation ? await this.locations!.getNurseLocation(nurseId,client).catch(()=>null) : null;
+    const live=useLocation ? locationPolicyPayload(snapshot) : null;
     // An authoritative Redis-first reader returning no usable location is not
     // permission to silently fall back to PostgreSQL inside the SQL policy.
     const liveInput=useLocation ? JSON.stringify(live??{}) : null;
@@ -71,7 +73,9 @@ export class NurseEligibilityEngine {
     } else if (request.booking_mode!=='INSTANT' && ['ACCEPT','ASSIGN','PROPOSAL'].includes(options.context)) {
       reasons.push(reason('PROPOSED_WINDOW_REQUIRED'));
     }
-    return {eligible:reasons.length===0,reasons};
+    const eligible=reasons.length===0;
+    return {eligible,reasons,...(eligible && snapshot && request.booking_mode==='INSTANT' && options.context==='ASSIGN'
+      ? {acceptedLocationSnapshot:snapshot} : {})};
   }
   async hasScheduleConflict(nurseId:string,start:Date,end:Date,excludeRequestId?:string,client?:PoolClient):Promise<boolean> {
     const result=await this.runner(client).query<{conflict:boolean}>(

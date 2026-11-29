@@ -11,6 +11,7 @@ import { BillingService } from '../pricing/billing.service.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
 import { LiveLocationReadService, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
 import { validLocation } from '../../../../packages/backend-policy/live-location.mjs';
+import { snapshotTravelDistance } from './travel-distance.js';
 
 @Injectable()
 export class DispatchService {
@@ -119,9 +120,6 @@ export class DispatchService {
       const assignmentId=assigned.assignmentId;
       if (companion) await c.query(`INSERT INTO safety_companion_reservations(assignment_id,companion_id)
         VALUES($1,$2)`, [assignmentId,companion]);
-      // Distance the nurse must cover (straight line x 1.3 road factor) -> automatic travel fee when enabled.
-      await c.query(`UPDATE care_requests SET travel_distance_m=(SELECT round(ST_Distance(nl.location,cr.location)*1.3)::int
-        FROM nurse_locations nl JOIN care_requests cr ON cr.id=$1 WHERE nl.nurse_id=$2) WHERE id=$1`,[requestId,nurseId]);
       await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
         VALUES($1,$2,'request.assigned',$3::jsonb)`,[requestId,userId,JSON.stringify({assignmentId,nurseId})]);
       await c.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
@@ -274,6 +272,9 @@ export class DispatchService {
         if (!eligibility.eligible) conflict(eligibility.reasons[0]?.code ?? 'NURSE_NOT_ELIGIBLE');
       }
       if (action === 'depart') {
+        if (request.booking_mode==='SCHEDULED' && estimate?.requestId===requestId && estimate.location) {
+          await snapshotTravelDistance(c,requestId,estimate.location,request.version);
+        }
         const duration = estimate?.duration ?? null;
         const provider = estimate?.provider ?? null;
         await c.query(`UPDATE request_assignments SET departed_at=statement_timestamp(),
