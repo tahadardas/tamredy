@@ -31,6 +31,9 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
     CREATE FUNCTION ST_Distance(double precision,double precision)
       RETURNS numeric LANGUAGE sql AS $$ SELECT abs($1-$2)::numeric $$;
     CREATE DOMAIN geometry AS double precision;
+    CREATE DOMAIN geography AS double precision;
+    CREATE FUNCTION ST_MakePoint(float8,float8) RETURNS float8 LANGUAGE sql AS $$ SELECT 100::float8 $$;
+    CREATE FUNCTION ST_SetSRID(float8,integer) RETURNS float8 LANGUAGE sql AS $$ SELECT $1 $$;
     CREATE FUNCTION ST_Y(geometry) RETURNS double precision LANGUAGE sql AS $$ SELECT 33.5::double precision $$;
     CREATE FUNCTION ST_X(geometry) RETURNS double precision LANGUAGE sql AS $$ SELECT 36.25::double precision $$;
   `);
@@ -104,9 +107,12 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
     routeCalls++;
     return {durationSeconds: 600, distanceMeters: 1000, polyline: 'test'};
   }};
+  const session=(await query('SELECT id FROM device_sessions LIMIT 1')).rows[0].id;
+  const liveLocation={async getNurseLocation(){return {latitude:33.5,longitude:36.25,
+    accuracyMeters:20,recordedAt:new Date(),capturedAt:new Date(),source:'postgres',sessionId:session};}};
   const engine=new NurseEligibilityEngine(db);
   const {billing,fees}=configureBilling(db);
-  const dispatch = new DispatchService(db,engine,new AssignmentOrchestrator(engine),billing,fees,routes);
+  const dispatch = new DispatchService(db,engine,new AssignmentOrchestrator(engine),billing,fees,routes,liveLocation);
   const {offer, user_id: nurse} = (await query('SELECT o.id AS offer,n.user_id FROM request_offers o JOIN nurses n ON n.id=o.nurse_id')).rows[0];
   await assert.rejects(dispatch.accept(nurse, offer), error => error.getStatus() === 410);
   await query(`UPDATE request_offers SET expires_at=(SELECT search_expires_at FROM care_requests)`);

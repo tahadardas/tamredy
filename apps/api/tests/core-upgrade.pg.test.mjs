@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import test from 'node:test';
 
-test('upgrade from migration 051 preserves historical visits, receipts and Arabic text', {
+test('upgrade through RC4 and then RC5 preserves historical visits, receipts and Arabic text', {
   skip: !process.env.TEST_UPGRADE_DATABASE_URL && 'Requires an empty disposable PostgreSQL upgrade database',
 }, async t => {
   const url=new URL(process.env.TEST_UPGRADE_DATABASE_URL);
@@ -51,7 +51,16 @@ test('upgrade from migration 051 preserves historical visits, receipts and Arabi
   SELECT cr.id AS request_id,cr.beneficiary_id,receipt.id AS receipt_id FROM cr CROSS JOIN receipt`)).rows[0];
   const runner=fileURLToPath(new URL('../../../infra/db/migrate.mjs',import.meta.url));
   const migrate=()=>execFileSync(process.execPath,[runner],{encoding:'utf8',env:{...process.env,DATABASE_URL:url.href}});
-  assert.match(migrate(),/applied: 059_/);
+  for(const file of readdirSync(dir).sort().filter(file=>/^\d{3}_.+\.sql$/.test(file)&&
+    Number(file.slice(0,3))>51&&Number(file.slice(0,3))<=90)){
+    await q('BEGIN');
+    await q(readFileSync(new URL(file,dir),'utf8'));
+    await q('INSERT INTO schema_migrations(name) VALUES($1)',[file]);
+    await q('COMMIT');
+  }
+  const changes=migrate();
+  assert.match(changes,/applied: 091_/);
+  assert.match(changes,/applied: 096_/);
   assert.equal(migrate().trim(),'');
   const preserved=(await q(`SELECT b.display_name,r.address_text,c.amount::text,c.transaction_id,i.total_amount::text
     FROM care_requests r JOIN beneficiaries b ON b.id=r.beneficiary_id JOIN invoices i ON i.request_id=r.id

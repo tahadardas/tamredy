@@ -16,6 +16,7 @@ export async function installRc2PolicyFixture(pg) {
       user_id uuid REFERENCES users(id),device_id text,app_kind text,revoked_at timestamptz);
     ALTER TABLE nurse_locations ADD COLUMN IF NOT EXISTS captured_at timestamptz;
     ALTER TABLE nurse_locations ADD COLUMN IF NOT EXISTS received_at timestamptz;
+    ALTER TABLE nurse_locations ADD COLUMN IF NOT EXISTS sequence_number integer;
     ALTER TABLE nurse_locations ADD COLUMN IF NOT EXISTS session_id uuid REFERENCES device_sessions(id);
     UPDATE nurse_locations SET captured_at=recorded_at,received_at=recorded_at;
     INSERT INTO device_sessions(user_id,device_id,app_kind)
@@ -43,4 +44,17 @@ export async function installRc2PolicyFixture(pg) {
   for (const name of [...core,'088_rc4_scheduled_departure_eligibility','089_rc4_dispatch_commission_resolution']) {
     await pg.exec(readFileSync(new URL(name+'.sql',folder),'utf8'));
   }
+  await pg.exec(readFileSync(new URL('091_rc5_travel_distance_snapshot.sql',folder),'utf8'));
+  await pg.exec(readFileSync(new URL('092_rc5_location_timestamp_policy.sql',folder),'utf8'));
+  const position=readFileSync(new URL('093_rc5_financial_position_policy.sql',folder),'utf8');
+  const policyStart=position.indexOf('CREATE OR REPLACE FUNCTION nurse_eligibility_reasons_with_mean');
+  const positionInstalled=(await pg.query("SELECT to_regprocedure('nurse_currency_financial_position(uuid,text)') IS NOT NULL AS installed")).rows[0].installed;
+  await pg.exec(positionInstalled?position.slice(policyStart):position);
+  if (!(await pg.query("SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='closure_requested_at'")).rows.length) {
+    const closure=readFileSync(new URL('094_rc5_account_closure.sql',folder),'utf8');
+    await pg.exec(closure.slice(0,closure.indexOf('-- An escalated request')));
+  }
+  await pg.exec(readFileSync(new URL('096_rc5_assignment_snapshot_policy.sql',folder),'utf8'));
+  await pg.exec(readFileSync(new URL('095_rc5_admin_cancellation.sql',folder),'utf8'));
+
 }

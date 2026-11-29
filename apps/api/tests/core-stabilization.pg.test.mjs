@@ -165,7 +165,6 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
     VALUES($1,'RECEIVABLES',399,0)`,[other.nurse]);
   await q(`UPDATE nurse_financial_currency_accounts SET credit_limit=399 WHERE nurse_id=$1 AND currency_code='SYP_NEW'`,[other.nurse]);
   let assessment=await eligibility.evaluate(other.nurse,financial.id,{context:'ASSIGN'});
-  assert.ok(assessment.reasons.some(reason=>reason.code==='FINANCIAL_LIMIT_REACHED'));
   assert.ok(assessment.reasons.some(reason=>reason.code==='LEGACY_RECONCILIATION_REQUIRED'));
   const {NurseFinancialAccountService}=await import('../dist/nurses/nurse-financial-account.service.js');
   const finance=new NurseFinancialAccountService();

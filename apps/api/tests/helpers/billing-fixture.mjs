@@ -13,6 +13,16 @@ export async function migrateBillingFixtures(pg) {
     '080_rc3_financial_accounts','081_rc3_commission_policy','086_rc4_operational_financial_eligibility','087_rc4_legacy_financial_reconciliation']) {
     await pg.exec(readFileSync(new URL(file+'.sql',folder),'utf8'));
   }
+  const position=readFileSync(new URL('093_rc5_financial_position_policy.sql',folder),'utf8');
+  await pg.exec(position.slice(0,position.indexOf('CREATE OR REPLACE FUNCTION nurse_eligibility_reasons_with_mean')));
+  await pg.exec('CREATE TABLE IF NOT EXISTS app_settings(key text PRIMARY KEY,value jsonb)');
+  const closure=readFileSync(new URL('094_rc5_account_closure.sql',folder),'utf8');
+  await pg.exec(closure.slice(0,closure.indexOf('-- An escalated request')));
+  if (!(await pg.query("SELECT to_regclass('safety_cases') AS name")).rows[0].name) {
+    for (const file of ['028_guardian_foundation','029_guardian_checkins','030_guardian_staff_cases']) {
+      await pg.exec(readFileSync(new URL(file+'.sql',folder),'utf8').replace(/geography\(Point,\s*4326\)/g,'double precision'));
+    }
+  }
   await pg.exec(`ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'INSTANT';
     ALTER TABLE request_assignments
     ADD COLUMN planned_start_at timestamptz,
@@ -27,7 +37,9 @@ export function configureBilling(db) {
   const dues=new DuesService();
   const referrals=new ReferralService();
   const billing=new BillingService(ledger,dues,referrals);
-  const dispatch=new DispatchService(db,undefined,undefined,billing,fees,{configured:false});
+  const locations={async getNurseLocation(){return {latitude:33.5,longitude:36.25,
+    capturedAt:new Date(),recordedAt:new Date(),accuracyMeters:10,source:'postgres',sessionId:'fixture'};}};
+  const dispatch=new DispatchService(db,undefined,undefined,billing,fees,{configured:false},locations);
   return {ledger,fees,dues,referrals,billing,dispatch};
 }
 

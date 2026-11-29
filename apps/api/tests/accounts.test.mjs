@@ -1,9 +1,9 @@
+import {buildPglite} from './helpers/migrated-pglite.mjs';
 // Interim password auth + admin-provisioned accounts, on PGlite (PostGIS stripped).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
 
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret-123';
 process.env.NODE_ENV = 'development';
@@ -12,10 +12,7 @@ const root = resolve(import.meta.dirname, '../../..');
 const { AuthService, hashPassword, verifyPassword } = await import('../dist/auth/auth.service.js');
 const { AdminUsersController } = await import('../dist/admin/admin-users.controller.js');
 
-const pg = new PGlite();
-const strip = s => s.replace(/CREATE EXTENSION[^;]*;/g, '').replace(/geography\(Point,4326\)/g, 'text').replace(/CREATE INDEX[^;]*GIST[^;]*;/g, '');
-for (const f of ['001_core', '003_admin_reads_audit', '004_auth_otp_refresh', '005_password_accounts_push', '019_device_sessions_and_persistent_auth', '025_manual_password_recovery', '047_financial_ledger_and_multi_model', '067_device_session_generation'])
-  await pg.exec(strip(readFileSync(resolve(root, `infra/db/migrations/${f}.sql`), 'utf8')));
+const {pg}=await buildPglite();
 let chain = Promise.resolve();
 const db = {
   query: (s, p = []) => pg.query(s, p),

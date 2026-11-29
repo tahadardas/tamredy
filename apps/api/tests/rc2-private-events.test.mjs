@@ -39,7 +39,7 @@ test('high frequency streams require explicit sequencing and signal kind',()=>{
  assert.equal(validHighFrequencyEvent(signal),true);
  assert.equal(validHighFrequencyEvent({...signal,sequenceNumber:0}),false);
  assert.equal(validHighFrequencyEvent({...signal,signalType:'call.signal'}),false);
- const tracking=buildNotificationPayload({eventType:'tracking.updated',recipientUserId:'patient',recipientRole:'PATIENT',requestId:'request',assignmentId:'assignment',extra:{sequenceNumber:3,latitude:33.5,longitude:36.3,capturedAt:new Date().toISOString()}});
+ const tracking=buildNotificationPayload({eventType:'tracking.updated',recipientUserId:'patient',recipientRole:'PATIENT',requestId:'request',assignmentId:'assignment',extra:{sequenceNumber:3,latitude:33.5,longitude:36.3,capturedAt:new Date().toISOString(),receivedAt:new Date().toISOString(),sessionId:'tracking-session',accuracyMeters:10}});
  assert.equal(validHighFrequencyEvent(tracking),true);
  assert.equal(validHighFrequencyEvent({...tracking,latitude:180}),false);
 });

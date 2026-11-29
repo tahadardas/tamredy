@@ -33,6 +33,7 @@ const { ReadinessService } = await import('../dist/capabilities/readiness.servic
 const { FeatureCapabilitiesService } = await import('../dist/capabilities/feature-capabilities.service.js');
 const { AppController } = await import('../dist/app.controller.js');
 const { requireActiveDeviceSession } = await import('../dist/auth/auth.guard.js');
+const { LiveLocationReadService }=await import('../dist/live-location/live-location-read.service.js');
 const { NurseMeController } = await import('../dist/nurses/nurse-me.controller.js');
 
 async function buildPglite() {
@@ -229,8 +230,8 @@ test('Tamreedy 3.1 Backend Surgical Verification (BUG-001..048 subset on PGlite)
 
   // BUG-033: NurseMeController.readiness rejects stale location against policy
   const staleNurse = nurseUsers[1];
-  await pg.query(`UPDATE nurse_locations SET recorded_at = now() - interval '5 minutes', accuracy_m = 20 WHERE nurse_id = $1`, [staleNurse.nurseId]);
-  const meCtrl = new NurseMeController(db, recovery, new DuesService());
+  await pg.query(`UPDATE nurse_locations SET captured_at = now() - interval '5 minutes', accuracy_m = 20 WHERE nurse_id = $1`, [staleNurse.nurseId]);
+  const meCtrl = new NurseMeController(db,recovery,new DuesService(),new LiveLocationReadService(db,{active:false}));
   const readiness = await meCtrl.readiness({ user: { id: staleNurse.userId, role: 'NURSE' } });
   assert.equal(readiness.status, 'LOCATION_STALE');
   assert.equal(readiness.canReceiveOffers, false);
