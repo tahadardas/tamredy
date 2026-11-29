@@ -10,7 +10,7 @@ const authOperations = new Map<string,RateOperation>([
 ]);
 
 function operationFor(request: Request): RateOperation {
-  const path=request.path;
+  const path=request.path.toLowerCase().replace(/\/+$/,'');
   const credential=authOperations.get(path);
   if (request.method==='POST' && credential) return credential;
   if (request.method==='PUT' && path==='/v1/nurse/me/location') return 'LOCATION_UPDATE';

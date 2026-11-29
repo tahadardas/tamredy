@@ -384,9 +384,7 @@ class AvailabilityManager extends ChangeNotifier {
         if (pos.heading >= 0) 'heading': pos.heading,
         'locationSource': usedLastKnownPosition ? 'LAST_KNOWN' : 'GPS',
       };
-      if (!await _locationChannel.send(payload)) {
-        await api.put('/v1/nurse/me/location', payload);
-      }
+      if (!await _locationChannel.sendOrFallback(payload)) return;
 
       _lastLocationUpdate = capturedAt;
       _reevaluateState();

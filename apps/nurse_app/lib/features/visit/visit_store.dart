@@ -514,10 +514,7 @@ class VisitStore extends ChangeNotifier {
               'locationSource': 'GPS',
               'assignmentId': ?id,
             };
-            final sentViaSocket = await (_navChannel?.send(payload) ?? Future.value(false));
-            if (!sentViaSocket && current()) {
-              api.put('/v1/nurse/me/location', payload).catchError((_) => <String, dynamic>{});
-            }
+            if (current()) await _navChannel?.sendOrFallback(payload);
           } catch (_) {}
         }
       });

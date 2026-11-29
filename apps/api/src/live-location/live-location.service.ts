@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { RateLimitPolicyService } from '../rate-limit/rate-limit-policy.service.js';
 import type { LiveLocationUpdateDto } from './location-update.dto.js';
 import { GeoIndexService } from './geo-index.service.js';
 import { LocationPersistenceService } from './location-persistence.service.js';
@@ -25,10 +26,12 @@ export class LiveLocationService {
     private readonly validator: LocationValidator,
     private readonly trackingAuthorization: TrackingAuthorizationService,
     private readonly metrics: OperationalMetricsService,
+    @Optional() private readonly rateLimit?: RateLimitPolicyService,
   ) {}
 
   async ingest(userId: string, deviceSessionId: string | undefined, dto: LiveLocationUpdateDto): Promise<LocationIngestionResult> {
     if (!deviceSessionId) throw new ConflictException({ code: 'DEVICE_SESSION_REQUIRED' });
+    await this.rateLimit?.enforce('LOCATION_UPDATE',userId);
     const context = await this.persistence.context(userId);
     let previous = null;
     try {

@@ -1,7 +1,8 @@
 import { ModuleRef } from '@nestjs/core';
 import { buildNotificationPayload, type RecipientRole } from '../notifications/notification-routing.js';
 import { isPrivateEventEnvelope, validHighFrequencyEvent, type PrivateEventEnvelope } from './private-event.js';
-import { HttpException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { HttpException, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { RateLimitPolicyService } from '../rate-limit/rate-limit-policy.service.js';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
 import { Redis } from 'ioredis';
@@ -26,6 +27,7 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
     private readonly liveLocation:LiveLocationService,
     private readonly metrics:OperationalMetricsService,
     private readonly moduleRef:ModuleRef,
+    @Optional() private readonly rateLimit?: RateLimitPolicyService,
   ){}
   onModuleInit() {
     if(!process.env.REDIS_URL || process.env.REALTIME_ENABLED === 'false')return;
@@ -135,6 +137,7 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
     try {
       const auth = client.data.auth as JwtPayload;
       await this.assertSocketAccess(auth);
+      await this.rateLimit?.enforce('VOICE_SIGNAL',auth.sub!);
       if (!body || typeof body.callId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.callId)) {
         return {code:'INVALID_CALL_SIGNAL'};
       }
@@ -151,16 +154,11 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
   @SubscribeMessage('location.update')
   async locationUpdate(@ConnectedSocket() client:Socket,@MessageBody() dto:LiveLocationUpdateDto) {
     const auth=client.data.auth as JwtPayload|undefined;
-    const now=Date.now();
-    const rate=client.data.locationRate as {startedAt:number;count:number}|undefined;
-    if(!rate||now-rate.startedAt>=10_000) client.data.locationRate={startedAt:now,count:1};
-    else if(++rate.count>30) {
-      const rejected={code:'LOCATION_RATE_LIMITED'};client.emit('location.rejected',rejected);return rejected;
-    }
     if(client.data.role!=='NURSE'||typeof auth?.sub!=='string'||typeof auth.dsi!=='string') {
       const rejected={code:'LOCATION_NOT_AUTHORIZED'};client.emit('location.rejected',rejected);return rejected;
     }
     try {
+      await this.assertSocketAccess(auth);
       const result=await this.liveLocation.ingest(auth.sub,auth.dsi,dto);
       const ack={receivedAt:result.receivedAt,sequenceNumber:result.sequenceNumber};
       client.emit('location.ack',ack);

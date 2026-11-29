@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+import 'package:dio/dio.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -89,6 +91,35 @@ bool ingestPrivateEvent({
   // a cold-start tap). Presentation independently decides if it already ran.
   if (event.eventType != 'tracking.updated' && event.eventType != 'call.signal') present?.call(payload);
   return processed;
+}
+
+class _LocationBackoff {
+  final int epoch;
+  final DateTime retryAt;
+  _LocationBackoff(this.epoch, this.retryAt);
+}
+
+class _LocationThrottled implements Exception {
+  final Object? retryAfter;
+  const _LocationThrottled(this.retryAfter);
+}
+
+bool _locationThrottle(Object? response) => response is Map &&
+    (response['code'] == 'LOCATION_RATE_LIMITED' || response['code'] == 'RATE_LIMIT_UNAVAILABLE');
+
+Future<bool> _sendLocationSample(io.Socket? socket, Map<String, dynamic> payload) async {
+  if (socket == null || !socket.connected) return false;
+  final result = Completer<bool>();
+  socket.emitWithAck('location.update', payload, ack: (response) {
+    if (result.isCompleted) return;
+    if (_locationThrottle(response)) {
+      result.completeError(_LocationThrottled((response as Map)['retryAfter']));
+    } else {
+      // An explicit rejection is not a transport failure and must not be retried via HTTP.
+      result.complete(response is Map && response['sequenceNumber'] == payload['sequenceNumber']);
+    }
+  });
+  return result.future.timeout(const Duration(seconds: 2), onTimeout: () => false);
 }
 
 /// Primary WebSocket channel for Tamreedy 3.0.
@@ -197,17 +228,7 @@ class LiveChannel {
     return completer.future.timeout(const Duration(seconds:2), onTimeout:()=>null);
   }
 
-  Future<bool> sendLocation(Map<String, dynamic> payload) async {
-    final socket = _socket;
-    if (socket == null || !socket.connected) return false;
-    final completer = Completer<bool>();
-    socket.emitWithAck('location.update', payload, ack: (response) {
-      if (!completer.isCompleted) {
-        completer.complete(response is Map && response['sequenceNumber'] == payload['sequenceNumber']);
-      }
-    });
-    return completer.future.timeout(const Duration(seconds: 2), onTimeout: () => false);
-  }
+  Future<bool> sendLocation(Map<String, dynamic> payload) => _sendLocationSample(_socket,payload);
 
   Future<void> _reauth() async {
     if (_refreshing || _disposed || api.sessionChanging) return;
@@ -269,19 +290,34 @@ class LiveLocationChannel {
     socket.connect();
   }
 
-  Future<bool> send(Map<String, dynamic> payload) async {
-    if (sharedChannel != null) {
-      return sharedChannel!.sendLocation(payload);
+  static final _backoff = Expando<_LocationBackoff>();
+  static final _jitter = Random();
+
+  Future<bool> send(Map<String, dynamic> payload) =>
+      sharedChannel?.sendLocation(payload) ?? _sendLocationSample(_socket,payload);
+
+  Future<bool> sendOrFallback(Map<String, dynamic> payload) async {
+    final epoch=api.sessionScopeEpoch.value;
+    final previous=_backoff[api];
+    if (api.sessionChanging || (previous?.epoch == epoch && DateTime.now().isBefore(previous!.retryAt))) return false;
+    void defer(Object? seconds) {
+      final delay=int.tryParse('$seconds')?.clamp(1,300).toInt() ?? 2;
+      _backoff[api]=_LocationBackoff(epoch,DateTime.now().add(Duration(milliseconds: delay*1000+_jitter.nextInt(250))));
     }
-    final socket = _socket;
-    if (socket == null || !socket.connected) return false;
-    final completer = Completer<bool>();
-    socket.emitWithAck('location.update', payload, ack: (response) {
-      if (!completer.isCompleted) {
-        completer.complete(response is Map && response['sequenceNumber'] == payload['sequenceNumber']);
-      }
-    });
-    return completer.future.timeout(const Duration(seconds: 2), onTimeout: () => false);
+    try {
+      // HTTP is the standby transport. A socket rejection/timeout must not create duplicate ingestion.
+      if (connected) return await send(payload);
+      if (epoch != api.sessionScopeEpoch.value || api.sessionChanging) return false;
+      await api.put('/v1/nurse/me/location',payload);
+      return true;
+    } on _LocationThrottled catch(error) {
+      defer(error.retryAfter);
+      return false;
+    } on DioException catch(error) {
+      if (error.response?.statusCode != 429 && !_locationThrottle(error.response?.data)) rethrow;
+      defer(error.response?.headers.value('Retry-After'));
+      return false;
+    }
   }
 
   void dispose() {
