@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import Redis from 'ioredis';
 import { AppModule } from '../dist/app.module.js';
+import {LiveGateway} from '../dist/realtime/live.gateway.js';
 import { RateLimitPolicyService } from '../dist/rate-limit/rate-limit-policy.service.js';
 
 const database=process.env.TEST_DATABASE_URL;
@@ -101,6 +102,18 @@ test('RC5 authenticated HTTP and GPS quotas span two API replicas and socket ses
   const nurseToken=token(nurse.user_id,nurse.id);
   const first=await socketAt(one,nurseToken); const second=await socketAt(two,nurseToken);
   t.after(()=>{first.ws.close();second.ws.close();});
+  const eventId=randomUUID();
+  const received=second.next('notification.created');
+  const started=performance.now();
+  const origin=await Promise.all(apps.map(app=>app.getUrl()));
+  await apps[origin.indexOf(one)].get(LiveGateway).sendToUser(nurse.user_id,'notification.created',{eventId});
+  const privateEvent=await received;
+  assert.equal(privateEvent.eventId,eventId);
+  assert.equal(privateEvent.recipientUserId,nurse.user_id);
+  const propagationMs=performance.now()-started;
+  assert.ok(propagationMs<1000,`Replica propagation: ${propagationMs} ms`);
+  t.diagnostic(`RC5 Redis replica propagation: ${propagationMs.toFixed(1)} ms`);
+
   const gpsEpoch=Date.now()-1000;
   const gps=sequence=>({latitude:33.5,longitude:36.25,accuracyMeters:5,capturedAt:new Date(gpsEpoch+100*sequence).toISOString(),
     sequenceNumber:sequence,sessionId:nurse.id,locationSource:'GPS'});
@@ -127,4 +140,29 @@ test('RC5 authenticated HTTP and GPS quotas span two API replicas and socket ses
   assert.equal((await send(second,4,'location.rejected')).code,'LOCATION_RATE_LIMITED');
   const total=(await redis.hgetall('live:location:'+(await db.query('SELECT id FROM nurses WHERE user_id=$1',[nurse.user_id])).rows[0].id));
   assert.equal(total.sequenceNumber,'3');
+});
+
+test('RC5 financial positions separate outstanding dues, held credit and prepaid models',{
+  skip:!database,
+},async t=>{
+  const db=new pg.Pool({connectionString:database});
+  t.after(()=>db.end());
+  assert.equal(new URL(database).hostname,'127.0.0.1');
+  assert.match(new URL(database).pathname,/^\/tamreedy_test_/);
+  const inspect=async (model,balance,heldPrepaid,heldCredit,limit,net,uncovered)=>(await db.query(
+    'SELECT * FROM nurse_financial_position_policy($1,$2,$3,$4,$5,$6,$7,false,false)',
+    [model,balance,heldPrepaid,heldCredit,limit,net,uncovered])).rows[0];
+  const zero=await inspect('RECEIVABLES',0,0,0,0,0,0);
+  assert.equal(Number(zero.available_credit),0);
+  assert.equal(zero.blocked,false);
+  assert.ok((await inspect('RECEIVABLES',0,0,1,0,0,0)).reason_codes.includes('CREDIT_LIMIT_EXCEEDED'));
+  const prepaid=await inspect('PREPAID',40,10,0,100,50,0);
+  assert.equal(Number(prepaid.available_prepaid),30);
+  assert.equal(Number(prepaid.outstanding_dues),50);
+  assert.equal(Number(prepaid.available_credit),0);
+  assert.equal(prepaid.blocked,false);
+  const hybrid=await inspect('HYBRID',40,10,30,100,-50,0);
+  assert.equal(Number(hybrid.available_credit),70);
+  assert.equal(Number(hybrid.outstanding_dues),0);
+  assert.ok((await inspect('PREPAID',40,10,0,0,0,1)).reason_codes.includes('UNCOVERED_COMMISSION'));
 });
