@@ -1,3 +1,4 @@
+import {SupportConversations} from './pages_support_chat';
 import {ToastHost, toast} from './toast';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -100,6 +101,7 @@ export const navCategories: NavCategory[] = [
         badge: extra => (extra.reviews?.safety_reports ? extra.reviews.safety_reports : null),
       },
       {id: 'support-reports', label: 'مركز الشكاوى', icon: 'alert', title: 'مركز الشكاوى وبلاغات الجودة', desc: 'فرز ومعالجة الشكاوى وبلاغات المستخدمين'},
+      {id: 'support-chat', label: 'محادثات الدعم', icon: 'bell', title: 'محادثات الدعم الفني', desc: 'رسائل المرضى والردود داخل التطبيق'},
       {id: 'bi-telemetry', label: 'مؤشرات النمو (BI)', icon: 'chart', title: 'تحليلات ونمو الأعمال', desc: 'معدلات الإيفاء، الإيرادات، ومؤشرات ولاء المرضى'},
     ],
   },
@@ -424,6 +426,7 @@ function App() {
     marketing: <Marketing live={live} />,
     packs: <Marketing live={live} />,
     'support-reports': <SupportReports live={live} />,
+    'support-chat': <SupportConversations />,
     'bi-telemetry': <BITelemetry live={live} />,
     fees: <FeesSettings live={live} />,
     dues: <Dues live={live} />,

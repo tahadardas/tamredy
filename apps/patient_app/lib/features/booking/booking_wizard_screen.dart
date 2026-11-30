@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
@@ -18,6 +20,9 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
   int _step = 0; // 0: Services, 1: Beneficiary & Location, 2: Mode & Time, 3: Review & Confirm
   late final TextEditingController _detailsCtrl;
   late final TextEditingController _promoCtrl;
+  late final AppLifecycleListener _lifecycleListener;
+  Future<bool>? _availabilityCheck;
+  bool _confirmingOrder = false;
 
   BookingDraftStore get draft => widget.session.bookingDraft;
 
@@ -26,7 +31,11 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
     super.initState();
     _detailsCtrl = TextEditingController(text: draft.addressDetails);
     _promoCtrl = TextEditingController(text: draft.promoCode);
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () { unawaited(_refreshAvailability()); },
+    );
     draft.loadPrerequisites();
+    unawaited(_refreshAvailability());
     if (draft.serviceQuantities.isNotEmpty) {
       _step = 1;
     }
@@ -34,9 +43,32 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _detailsCtrl.dispose();
     _promoCtrl.dispose();
     super.dispose();
+  }
+
+  Future<bool> _refreshAvailability() {
+    final pending = _availabilityCheck;
+    if (pending != null) return pending;
+    final refresh = _loadAvailability().whenComplete(() {
+      _availabilityCheck = null;
+      if (mounted) setState(() {});
+    });
+    _availabilityCheck = refresh;
+    if (mounted) setState(() {});
+    return refresh;
+  }
+
+  Future<bool> _loadAvailability() async {
+    try {
+      await widget.session.loadCapabilities();
+      return draft.capabilities.ordersAccepting;
+    } catch (_) {
+      // The coordinator publishes the failed-check state and its explanatory banner.
+      return false;
+    }
   }
 
   bool get _canProceed {
@@ -44,7 +76,9 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
       case 0:
         return draft.serviceQuantities.isNotEmpty;
       case 1:
-        return draft.locationPoint != null && draft.selectedBeneficiary != null;
+        return draft.locationPoint != null && draft.selectedBeneficiary != null &&
+            (draft.locationSource == 'GPS_CONFIRMED' ||
+                (draft.addressPinConfirmed && draft.addressDetails.trim().length >= 3));
       case 2:
         if (draft.bookingMode == 'SCHEDULED') return draft.scheduledAt != null;
         return true;
@@ -65,19 +99,51 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
   }
 
   Future<void> _submitOrder() async {
-    final created = await draft.submit();
-    if (!mounted) return;
-    if (created == null) {
-      TamToast.show(
-        context,
-        draft.submitError ?? 'تعذر إرسال الطلب',
-        tone: TamToastTone.error,
-      );
-      return;
+    if (_confirmingOrder) return;
+    setState(() => _confirmingOrder = true);
+    try {
+      if (!await _refreshAvailability() || !mounted) return;
+      final manual = draft.locationSource == 'MANUAL_PIN';
+      if (!draft.phoneFixFresh && (!manual || draft.bookingMode == 'INSTANT')) {
+        if (!manual) {
+          setState(() => _step = 1);
+          TamToast.show(context, 'حدّث موقع GPS وأكّد عنوان الزيارة من جديد.', tone: TamToastTone.warning);
+          return;
+        }
+        if (!await draft.captureGpsLocation(verifyOnly: true) || !mounted) {
+          if (mounted) TamToast.show(context, draft.locationError ?? 'تعذر تحديث موقع الهاتف.', tone: TamToastTone.warning);
+          return;
+        }
+      }
+      if (manual && draft.bookingMode == 'INSTANT' && draft.isFarVisitAddress && !draft.farAddressConfirmed) {
+        final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+          title: const Text('تأكيد عنوان زيارة بعيد'),
+          content: Text('دبوس الزيارة يبعد أكثر من 500 متر عن هاتفك. سيرسل النظام الممرض إلى هذا العنوان:\n${draft.fullAddress}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('مراجعة العنوان')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('أؤكد عنوان الزيارة')),
+          ],
+        ));
+        if (!mounted) return;
+        if (confirmed != true) {setState(() => _step = 1);return;}
+        draft.farAddressConfirmed = true;
+      }
+      final created = await draft.submit();
+      if (!mounted) return;
+      if (created == null) {
+        TamToast.show(
+          context,
+          draft.submitError ?? 'تعذر إرسال الطلب',
+          tone: TamToastTone.error,
+        );
+        return;
+      }
+      widget.session.requests.registerCreatedRequest(created);
+      Navigator.of(context).pop();
+      await PatientRouter.openRequestSmart(context, widget.session, created);
+    } finally {
+      if (mounted) setState(() => _confirmingOrder = false);
     }
-    widget.session.requests.registerCreatedRequest(created);
-    Navigator.of(context).pop();
-    await PatientRouter.openRequestSmart(context, widget.session, created);
   }
 
   Future<void> _pickClinicalFile(String evidenceType) async {
@@ -154,7 +220,16 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
                 if (!draft.capabilities.ordersAccepting)
                   Padding(
                     padding: const EdgeInsets.all(12),
-                    child: NoticeBox(draft.capabilities.pausedMessage ?? 'استقبال الطلبات غير متاح حالياً.'),
+                    child: Column(
+                      children: [
+                        if (_availabilityCheck == null)
+                          NoticeBox(draft.capabilities.pausedMessage ?? 'استقبال الطلبات غير متاح حالياً.'),
+                        TextButton(
+                          onPressed: _availabilityCheck == null ? () { unawaited(_refreshAvailability()); } : null,
+                          child: Text(_availabilityCheck == null ? 'تحديث حالة الطلبات' : 'جارٍ التحقق من استقبال الطلبات…'),
+                        ),
+                      ],
+                    ),
                   ),
                 _StepIndicator(
                   step: _step,
@@ -211,8 +286,8 @@ class _BookingWizardScreenState extends State<BookingWizardScreen> {
                             _step < 3
                                 ? 'التالي'
                                 : (draft.submitting ? 'جارٍ إرسال الطلب...' : 'تأكيد وإرسال الطلب'),
-                            isLoading: draft.submitting,
-                            onPressed: (!_canProceed || draft.submitting || draft.recoveringRequest ||
+                            isLoading: draft.submitting || _confirmingOrder,
+                            onPressed: (!_canProceed || _confirmingOrder || draft.submitting || draft.recoveringRequest ||
                                 (_step == 3 && (!draft.capabilities.ordersAccepting || draft.hasUnresolvedRequest)))
                                 ? null
                                 : () {
@@ -553,7 +628,9 @@ class _StepLocationBeneficiary extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 14),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
-          onPressed: draft.locatingGps ? null : draft.captureGpsLocation,
+          onPressed: draft.locatingGps ? null : () async {
+            if (await draft.captureGpsLocation()) detailsCtrl.text = draft.addressDetails;
+          },
           icon: const Icon(Icons.my_location_rounded),
           label: Text(draft.locatingGps ? 'جارٍ تحديد موقعك...' : 'استخدام موقعي الحالي (GPS)'),
         ),
@@ -585,30 +662,16 @@ class _StepLocationBeneficiary extends StatelessWidget {
             ),
           ),
         ],
-        if (draft.regions.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text('اختيار سريع للمنطقة', style: aeroText(size: 13.5, weight: FontWeight.w700, color: tc.textSecondary)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final r in draft.regions.take(10))
-                ActionChip(
-                  label: Text('${r.name}، ${r.governorate}', style: aeroText(size: 12)),
-                  onPressed: () => draft.setMapPoint(
-                    r.lat != null && r.lng != null ? LatLng(r.lat!, r.lng!) : kDamascus,
-                    '${r.name}، ${r.governorate}',
-                  ),
-                ),
-            ],
-          ),
-        ],
+        const SizedBox(height: 10),
+        const Text('إذا كانت الزيارة في عنوان آخر، حرّك الخريطة حتى يكون الدبوس على مكان الزيارة.'),
         const SizedBox(height: 12),
         TamLocationPicker(
+          key: ValueKey(draft.mapSelectionRevision),
           initial: draft.locationPoint ?? kDamascus,
           height: 220,
-          onChanged: (pt, addr) => draft.setMapPoint(pt, addr),
+          onChanged: (pt, addr) {
+            if (draft.locationPoint != null || addr.isEmpty) draft.setMapPoint(pt, addr);
+          },
         ),
         const SizedBox(height: 10),
         if (draft.addressLabel.isNotEmpty)
@@ -619,6 +682,7 @@ class _StepLocationBeneficiary extends StatelessWidget {
         TextField(
           controller: detailsCtrl,
           onChanged: draft.setAddressDetails,
+          maxLength: 250,
           decoration: InputDecoration(
             labelText: 'تفاصيل العنوان (البناء، الطابق، أقرب معلم)',
             filled: true,
@@ -626,6 +690,13 @@ class _StepLocationBeneficiary extends StatelessWidget {
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
+        if (draft.locationPoint != null && draft.locationSource == 'MANUAL_PIN')
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: draft.addressPinConfirmed,
+            onChanged: (value) => draft.confirmAddressPin(value ?? false),
+            title: const Text('هذا الدبوس هو عنوان الزيارة'),
+          ),
       ],
     );
   }

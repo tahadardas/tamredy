@@ -5,7 +5,7 @@ export function decodeRedisLocation(value) {
     latitude:Number(value.latitude),longitude:Number(value.longitude),
     accuracyMeters:value.accuracyMeters?.trim()?Number(value.accuracyMeters):NaN,capturedAt:new Date(Number(value.capturedAtEpochMs)),
     recordedAt:new Date(Number(value.receivedAtEpochMs)),sequenceNumber:Number(value.sequenceNumber),
-    sessionId:value.sessionId,source:'redis',
+    sessionId:value.sessionId,source:'redis',locationSource:value.locationSource??null,
   };
   return location;
 }
@@ -34,14 +34,14 @@ export async function readLiveLocation({nurseId,redis,db,redisEnabled,allowPostg
     }
   }
   const result=await db.query(`SELECT ST_Y(location::geometry) AS latitude,
-    ST_X(location::geometry) AS longitude,accuracy_m,recorded_at,received_at,captured_at,sequence_number,session_id
+    ST_X(location::geometry) AS longitude,accuracy_m,recorded_at,received_at,captured_at,sequence_number,session_id,location_source
     FROM nurse_locations WHERE nurse_id=$1`,[nurseId]);
   const row=result.rows[0];
   if (!row || row.latitude==null || row.longitude==null) return null;
   return {latitude:Number(row.latitude),longitude:Number(row.longitude),
     accuracyMeters:row.accuracy_m==null?NaN:Number(row.accuracy_m),recordedAt:new Date(row.received_at??row.recorded_at),
     capturedAt:new Date(row.captured_at??row.recorded_at),
-    sequenceNumber:row.sequence_number==null?null:Number(row.sequence_number),sessionId:row.session_id??null,source:'postgres'};
+    sequenceNumber:row.sequence_number==null?null:Number(row.sequence_number),sessionId:row.session_id??null,source:'postgres',locationSource:row.location_source??null};
 }
 export function locationPolicyPayload(location) {
   const time=date=>Number.isFinite(date.getTime())?date.toISOString():null;

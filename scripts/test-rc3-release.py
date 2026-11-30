@@ -96,6 +96,28 @@ class ReleaseChecks(unittest.TestCase):
             self.assertFalse(packaging.allow_file(PurePosixPath(name)), name)
         self.assertTrue(packaging.allow_file(PurePosixPath("infra/docker/.env.prod.example")))
 
+    def test_archive_includes_api_reference_cache_source_without_generated_cache(self):
+        from pathlib import PurePosixPath
+        self.assertTrue(packaging.allow_file(PurePosixPath("apps/api/src/cache/reference-cache.service.ts")))
+        for name in ("apps/api/cache/result.bin", "apps/api/src/cache/.env",
+                     "apps/api/src/cache/node_modules/dependency.js"):
+            self.assertFalse(packaging.allow_file(PurePosixPath(name)), name)
+
+    def test_server_tar_declares_traversable_source_directories(self):
+        stage = self.root / "source"
+        name = "infra/db/migrations/080_schema.sql"
+        sql = b"SELECT 1;"
+        (stage / name).parent.mkdir(parents=True)
+        (stage / name).write_bytes(sql)
+        entry = tarfile.TarInfo(name)
+        entry.size = len(sql)
+        bundle, _ = packaging.archives(stage, {name: entry}, self.root)
+        with tarfile.open(bundle) as archive:
+            for path in ("infra", "infra/db", "infra/db/migrations"):
+                directory = archive.getmember(path)
+                self.assertTrue(directory.isdir())
+                self.assertEqual(directory.mode, 0o755)
+
 
 if __name__ == "__main__":
     unittest.main()

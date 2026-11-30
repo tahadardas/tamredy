@@ -72,6 +72,7 @@ export class NurseEligibilityEngine {
       }
     }
     if (options.expectedSessionId && snapshot?.sessionId!==options.expectedSessionId) snapshot=null;
+    if (useLocation && options.context!=='START' && snapshot?.locationSource!=='GPS') snapshot=null;
     const live=useLocation ? locationPolicyPayload(snapshot) : null;
     // An authoritative Redis-first reader returning no usable location is not
     // permission to silently fall back to PostgreSQL inside the SQL policy.

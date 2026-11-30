@@ -18,11 +18,11 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
           FROM care_request_items WHERE request_id=r.id),30))*interval '1 minute' AS service_end
       FROM care_requests r WHERE r.id=$1
     ), geographic AS MATERIALIZED (
-      SELECT l.nurse_id, NULL::jsonb AS snapshot
+      SELECT l.nurse_id, NULL::jsonb AS snapshot, l.location_source AS location_source
       FROM request req JOIN nurse_locations l ON ST_DWithin(l.location,req.location,$2)
       WHERE $3::jsonb IS NULL
       UNION ALL
-      SELECT (item->>'nurseId')::uuid AS nurse_id, item AS snapshot
+      SELECT (item->>'nurseId')::uuid AS nurse_id, item AS snapshot, 'GPS' AS location_source
       FROM jsonb_array_elements($3::jsonb) AS entries(item)
     ), reputation AS MATERIALIZED (
       SELECT commission_global_mean() AS mean WHERE EXISTS (SELECT 1 FROM geographic)
@@ -34,6 +34,7 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
         WHEN n.availability_intent<>'AVAILABLE' OR n.work_status<>'AVAILABLE' THEN ARRAY['NURSE_NOT_AVAILABLE']
         WHEN n.last_heartbeat_at IS NULL OR n.last_heartbeat_at<req.service_start
             -coalesce(req.search_max_heartbeat_seconds,120)*interval '1 second' THEN ARRAY['HEARTBEAT_STALE']
+        WHEN g.location_source IS DISTINCT FROM 'GPS' THEN ARRAY['LOCATION_REQUIRED']
         ELSE nurse_eligibility_reasons_with_mean(n.id,req.id,'OFFER',req.service_start,req.service_end,g.snapshot,$2,$4,reputation.mean)
       END AS reasons
     FROM geographic g JOIN nurses n ON n.id=g.nurse_id JOIN users u ON u.id=n.user_id

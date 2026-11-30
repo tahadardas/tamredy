@@ -38,7 +38,9 @@ export class ChatService {
     const reqRes = await this.db.query(
       `SELECT cr.id, cr.requester_user_id, a.nurse_id, n.user_id AS nurse_user_id
        FROM care_requests cr
-       LEFT JOIN request_assignments a ON a.request_id = cr.id AND a.status IN ('ACTIVE', 'COMPLETED')
+       LEFT JOIN LATERAL (SELECT a.nurse_id FROM request_assignments a WHERE a.request_id=cr.id
+         AND (a.status IN ('ACTIVE','RESERVED') OR (a.status='RELEASED' AND a.reason='COMPLETED'))
+         ORDER BY (a.status IN ('ACTIVE','RESERVED')) DESC,a.accepted_at DESC,a.id LIMIT 1) a ON true
        LEFT JOIN nurses n ON n.id = a.nurse_id
        WHERE cr.id = $1`,
       [requestId],

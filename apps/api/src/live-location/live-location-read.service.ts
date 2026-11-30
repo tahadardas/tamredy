@@ -14,6 +14,7 @@ export interface LiveLocationSnapshot {
   capturedAt: Date;
   sequenceNumber: number | null;
   source: 'redis' | 'postgres';
+  locationSource?: string | null;
   sessionId: string | null;
 }
 
@@ -99,13 +100,13 @@ export class LiveLocationReadService {
       }
     }
     const rows=await this.db.query(`SELECT l.nurse_id,ST_Y(l.location::geometry) AS lat,ST_X(l.location::geometry) AS lng,
-      l.accuracy_m,l.recorded_at,l.captured_at,l.received_at,l.sequence_number,l.session_id
+      l.accuracy_m,l.recorded_at,l.captured_at,l.received_at,l.sequence_number,l.session_id,l.location_source
       FROM nurse_locations l JOIN nurses n ON n.id=l.nurse_id JOIN device_sessions ds ON ds.id=l.session_id
       AND ds.user_id=n.user_id AND ds.revoked_at IS NULL WHERE l.nurse_id=ANY($1::uuid[])`,[ids]);
     for (const row of rows.rows) locations.set(row.nurse_id,{
       latitude:Number(row.lat),longitude:Number(row.lng),accuracyMeters:row.accuracy_m==null?NaN:Number(row.accuracy_m),
       capturedAt:new Date(row.captured_at??row.recorded_at),recordedAt:new Date(row.received_at??row.recorded_at),
-      sequenceNumber:row.sequence_number,sessionId:row.session_id,source:'postgres',
+      sequenceNumber:row.sequence_number,sessionId:row.session_id,source:'postgres',locationSource:row.location_source,
     });
     return locations;
   }

@@ -110,13 +110,8 @@
   "sourceBundle": [
     {
       "path": "tamreedy-server.tar.gz",
-      "size": 1438299,
-      "sha256": "9e24b305692d3dc62342670d517cd317cc813f79cfc580d3eba1636158b0b399"
-    },
-    {
-      "path": "tamreedy-server.zip",
-      "size": 1685163,
-      "sha256": "edd93669604cd79d68f7c2f050ba404affa10535011ab81cb38c97ba9a70fdc6"
+      "size": 1439187,
+      "sha256": "2afd6125f55e611b7b4932ca0d36161cf6e51f81b8fc52dc901823d16f20b833"
     }
   ],
   "prebuiltImagesAvailable": false,
@@ -926,5 +921,6 @@
   "remainingBlockers": [
     "Independent release review and real device verification remain pending.",
     "Default local workload missed the performance gate."
-  ]
+  ],
+  "archiveCorrection": "Include the tracked apps/api/src/cache/reference-cache.service.ts from the original RC6 commit."
 }

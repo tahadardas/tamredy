@@ -1,3 +1,4 @@
+import { notifyMarketplaceNurses } from '../marketplace/marketplace-notifications.js';
 import { Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { DocStore } from '../admin/doc-store.js';
@@ -137,6 +138,7 @@ export class ClinicalApprovalService {
               skipPush: true,
             })),
           ]);
+          await notifyMarketplaceNurses(client,requestId);
         } else if (review.request_status === 'SCHEDULED' && review.appointment_at && new Date(review.appointment_at).getTime() <= Date.now()) {
           // BUG-024: scheduled slot elapsed during clinical review -> require rescheduling instead of dispatching a passed slot
           await client.query(`DELETE FROM scheduled_visits WHERE request_id=$1`, [requestId]);

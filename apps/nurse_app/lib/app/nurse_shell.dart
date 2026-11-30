@@ -37,7 +37,7 @@ class NurseShell extends StatelessWidget {
                   index: tabIndex,
                   children: [
                     NurseHomeScreen(session: session),
-                    MarketplaceScreen(session: session),
+                    MarketplaceScreen(session: session, active: tabIndex == 1),
                     NurseCalendarScreen(session: session),
                     FinancialCenterScreen(session: session),
                     NurseProfileScreen(session: session),

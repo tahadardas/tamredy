@@ -8,6 +8,7 @@ class VisitChatScreen extends StatefulWidget {
   final String requestId;
   final String? conversationId;
   final String peerName;
+  final bool support;
 
   const VisitChatScreen({
     super.key,
@@ -15,6 +16,7 @@ class VisitChatScreen extends StatefulWidget {
     required this.requestId,
     this.conversationId,
     required this.peerName,
+    this.support = false,
   });
 
   @override
@@ -25,6 +27,24 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
   final List<AeroChatMessage> _messages = [];
   bool _loading = true;
   String? _convId;
+  late bool _support = widget.support;
+  Future<String>? _opening;
+
+  String get _peerName => _support ? 'الدعم الفني' : widget.peerName;
+
+  Future<String> _openConversation() async {
+    if (_convId case final id?) return id;
+    return _opening ??= _resolveConversation().whenComplete(() => _opening = null);
+  }
+
+  Future<String> _resolveConversation() async {
+    final url = _support ? '/v1/conversations/support' : '/v1/conversations/visit/${widget.requestId}';
+    final result = await widget.session.api.post(url);
+    final id = result['id'];
+    if (id is! String || id.isEmpty) throw const FormatException('Missing conversation ID');
+    _support = result['type'] == 'SUPPORT';
+    return _convId = id;
+  }
   StreamSubscription<RealtimeEvent>? _chatSub;
   Timer? _degradedPoll;
 
@@ -37,12 +57,13 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
         .whereType(const {'chat.message', 'chat.read'})
         .listen((ev) {
       final evReqId = ev.payload['requestId']?.toString() ?? ev.payload['request_id']?.toString();
-      if (evReqId == null || evReqId == widget.requestId) {
+      final eventConversation = ev.payload['conversationId']?.toString();
+      if (eventConversation != null ? eventConversation == _convId : evReqId == widget.requestId) {
         _loadMessages();
       }
     });
     _degradedPoll = Timer.periodic(const Duration(seconds: 12), (_) {
-      if (widget.session.api.connectionHealth.value != ConnectionHealth.online) {
+      if (_support || widget.session.api.connectionHealth.value != ConnectionHealth.online) {
         _loadMessages();
       }
     });
@@ -62,9 +83,8 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
     }
     if (showSpinner && mounted) setState(() => _loading = true);
     try {
-      final raw = await widget.session.api.getList(
-        '/v1/chat/requests/${widget.requestId}/messages',
-      );
+      final conversation = await _openConversation();
+      final raw = await widget.session.api.getList('/v1/conversations/$conversation/messages');
       final parsed = <AeroChatMessage>[];
       String? newestOtherId;
       for (final item in raw) {
@@ -78,7 +98,7 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
           AeroChatMessage(
             id: id,
             senderId: m['sender_user_id']?.toString() ?? '',
-            senderName: isMe ? 'أنا' : widget.peerName,
+            senderName: isMe ? 'أنا' : _peerName,
             text: m['content']?.toString() ?? m['message_text']?.toString() ?? '',
             attachmentUrl: m['attachment_url']?.toString(),
             attachmentType: m['message_type']?.toString(),
@@ -146,9 +166,8 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
     }
 
     try {
-      final res = await widget.session.api.post('/v1/chat/messages', {
-        'requestId': widget.requestId,
-        if (_convId != null) 'conversationId': _convId,
+      final conversation = await _openConversation();
+      final res = await widget.session.api.post('/v1/conversations/$conversation/messages', {
         'content': trimmed,
         'clientMessageId': clientMsgId,
       });
@@ -189,19 +208,19 @@ class _VisitChatScreenState extends State<VisitChatScreen> {
           elevation: 0,
           centerTitle: true,
           title: Text(
-            'محادثة — ${widget.peerName}',
+            'محادثة — $_peerName',
             style: aeroText(size: 15.5, weight: FontWeight.w800, color: tc.textPrimary),
           ),
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : AeroChatView(
-                recipientName: widget.peerName,
-                recipientRole: 'ممرض مرخص معتمد • محادثة آمنة داخل التطبيق',
+                recipientName: _peerName,
+                recipientRole: _support ? 'فريق دعم تمريضي' : 'ممرض مرخص معتمد • محادثة آمنة داخل التطبيق',
                 messages: _messages,
                 onSendMessage: _sendMessage,
                 onRetryMessage: (msg) => _sendMessage(msg.text, retryId: msg.id),
-                onVoiceCallPressed: () => widget.session.callManager.startOutgoing(
+                onVoiceCallPressed: _support ? null : () => widget.session.callManager.startOutgoing(
                   requestId: widget.requestId,
                   peerName: widget.peerName,
                   peerRole: 'ممرض مرخص معتمد',

@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { AuthGuard, AuthRequest } from '../auth/auth.guard.js';
 import { ChatService } from './chat.service.js';
+import { PatientSupportService } from './patient-support.service.js';
 
 class SendMessageDto {
   @IsString()
@@ -55,7 +56,17 @@ class AttachmentMetadataDto {
 @Controller('v1')
 @UseGuards(AuthGuard)
 export class ChatController {
-  constructor(private readonly chat: ChatService) {}
+  constructor(private readonly chat: ChatService, private readonly support: PatientSupportService) {}
+
+  private async visitOrSupport(r: AuthRequest, requestId: string) {
+    try {
+      return await this.chat.getOrCreateVisitConversation(requestId, r.user!.id);
+    } catch (error) {
+      if (r.user!.role !== 'PATIENT' || !(error instanceof BadRequestException) ||
+        (error.getResponse() as {code?: string}).code !== 'NO_ASSIGNED_NURSE_YET') throw error;
+      return this.support.open(r.user!.id);
+    }
+  }
 
   @Get('conversations')
   async list(@Request() r: AuthRequest) {
@@ -67,7 +78,7 @@ export class ChatController {
     @Request() r: AuthRequest,
     @Param('requestId') requestId: string,
   ) {
-    return this.chat.getOrCreateVisitConversation(requestId, r.user!.id);
+    return this.visitOrSupport(r,requestId);
   }
 
   @Get('conversations/:id/messages')
@@ -86,7 +97,7 @@ export class ChatController {
     @Request() r: AuthRequest,
     @Param('requestId') requestId: string,
   ) {
-    const conv = await this.chat.getOrCreateVisitConversation(requestId, r.user!.id);
+    const conv = await this.visitOrSupport(r,requestId);
     return this.chat.getMessages(r.user!.id, conv.id, 50);
   }
 
@@ -98,7 +109,7 @@ export class ChatController {
   ) {
     let convId = body.conversationId;
     if (!convId && body.requestId) {
-      const conv = await this.chat.getOrCreateVisitConversation(body.requestId, r.user!.id);
+      const conv = await this.visitOrSupport(r,body.requestId);
       convId = conv.id;
     }
     return this.chat.sendMessage(r.user!.id, convId, body);

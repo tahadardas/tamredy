@@ -4,6 +4,7 @@ import {getJson, sendJson} from './session';
 import type {Live} from './pages';
 import {Notice, Panel, Table} from './ui';
 import {Modal, Secret, fmtDate, openProtected, useBusy} from './widgets';
+import {PatientRecord} from './patient_record';
 
 export {Nurses} from './pages_nurses';
 
@@ -49,6 +50,7 @@ export function Accounts({live}: {live: Live}) {
   const [revision, refresh] = useState(0);
   const [working, setWorking] = useState(false);
   const [deleting, setDeleting] = useState<any>(null);
+  const [patient, setPatient] = useState<{id:string;name:string}>();
   useEffect(() => {
     let current = true;
     setItems(null);
@@ -78,6 +80,7 @@ export function Accounts({live}: {live: Live}) {
     {items && <Table head={['الاسم', 'الهاتف', 'النوع', 'الحالة', 'منذ', '']} rows={items.map(u => [u.display_name ?? '—', <span dir="ltr" key="p">{u.phone_e164}</span>, ROLE[u.role] ?? u.role,
       u.status === 'ACTIVE' ? (u.locked_until && new Date(u.locked_until) > new Date() ? 'مقفل مؤقتًا' : 'نشط') : 'موقوف', fmtDate(u.created_at),
       <span className="acts" key="a">
+        {tab === 'PATIENT' && <button className="pill on" onClick={() => setPatient({id:u.id,name:u.display_name??u.phone_e164})}>فتح الملف</button>}
         {tab === 'STAFF' && <button className="pill" onClick={() => setEdit(u)}>تعديل</button>}
         <button className="pill" disabled={working} onClick={() => { if (confirm('هل تحققت من هوية صاحب الحساب؟ تصدر كلمة مؤقتة صالحة 30 دقيقة وتنتهي الجلسات الحالية.')) void act(() => sendJson('POST', `/v1/admin/users/${u.id}/reset-password`), r => setSecret(r.temporaryPassword)); }}>كلمة مرور جديدة</button>
         <button className="pill" disabled={working} onClick={() => void act(() => sendJson('POST', `/v1/admin/users/${u.id}/status`, {status: u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'}))}>{u.status === 'ACTIVE' ? 'إيقاف' : 'تفعيل'}</button>
@@ -98,6 +101,7 @@ export function Accounts({live}: {live: Live}) {
       )}>تأكيد الحذف</button>
     </Modal>}
     {adding && <NewAccount onClose={() => setAdding(false)} onDone={pw => { setAdding(false); setSecret(pw); void load(); }}/>}
+    {patient && <PatientRecord key={patient.id} patient={patient.id} name={patient.name} onClose={()=>setPatient(undefined)}/>}
     {edit && <EditStaff u={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); void load(); }}/>}
     {secret && <Secret label="كلمة المرور" value={secret} onClose={() => setSecret(null)}/>}
   </Panel>;

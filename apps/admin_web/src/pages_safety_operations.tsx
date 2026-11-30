@@ -1,3 +1,4 @@
+import { createBrowserUuid } from './browser_uuid';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {getJson, msgOf, sendJson} from './session';
 import {SafetyShifts, ShiftCoverage, type ShiftCoverageProps} from './safety_shifts';
@@ -187,7 +188,7 @@ export function SafetyOperations() {
       action.command !== command ||
       action.note !== text
     ) {
-      action = {id: row.id, version: row.version, command, note: text, key: crypto.randomUUID()};
+      action = {id: row.id, version: row.version, command, note: text, key: createBrowserUuid()};
       pending.current = action;
     }
     setBusy(true);

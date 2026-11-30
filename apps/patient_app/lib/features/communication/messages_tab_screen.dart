@@ -54,6 +54,18 @@ class MessagesTabScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final support = convs.where((c) => c.isSupport).firstOrNull;
+                    await Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => VisitChatScreen(session: session, requestId: '',
+                        conversationId: support?.id, peerName: 'الدعم الفني', support: true),
+                    ));
+                    if (context.mounted) await store.loadConversations();
+                  },
+                  icon: const Icon(Icons.support_agent),
+                  label: const Text('مراسلة الدعم الفني'),
+                ),
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: () => store.loadConversations(),
@@ -144,14 +156,15 @@ class MessagesTabScreen extends StatelessWidget {
                                           ),
                                           trailing: Icon(Icons.chevron_left_rounded, color: tc.textSecondary),
                                           onTap: () {
-                                            if (c.requestId != null && c.requestId!.isNotEmpty) {
+                                            if (c.isSupport || c.requestId?.isNotEmpty == true) {
                                               Navigator.of(context).push(
                                                 MaterialPageRoute<void>(
                                                   builder: (_) => VisitChatScreen(
                                                     session: session,
-                                                    requestId: c.requestId!,
+                                                    requestId: c.requestId ?? '',
                                                     conversationId: c.id,
                                                     peerName: c.peerName,
+                                                    support: c.isSupport,
                                                   ),
                                                 ),
                                               );

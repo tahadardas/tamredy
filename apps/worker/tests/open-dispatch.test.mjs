@@ -22,6 +22,7 @@ test('open dispatch wakes for new eligible nurses, deduplicates, and enforces th
     await db.exec(migration(name));
   }
   await db.exec(`
+    ALTER TABLE nurse_locations ADD COLUMN location_source text NOT NULL DEFAULT 'GPS';
     CREATE TABLE IF NOT EXISTS care_request_items (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       request_id uuid NOT NULL,

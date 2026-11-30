@@ -38,7 +38,7 @@ export async function dispatchLocations(client:pg.PoolClient,requestId:string,ra
         const [error, hash] = replies[index]!;
         if (error) throw error;
         const location = hash && typeof hash === 'object' ? decodeRedisLocation(hash as Record<string, string>) : null;
-        if (location?.sessionId && uuid.test(location.sessionId) &&
+        if (location?.sessionId && location.locationSource==='GPS' && uuid.test(location.sessionId) &&
             validLocation(location, Number(request.search_max_location_seconds ?? 120),
               Number(request.search_max_accuracy_meters ?? 100), now)) {
           // The SQL eligibility function rechecks session ownership/revocation and range.

@@ -12,6 +12,17 @@ export class RequestItemInputDto {
   @IsOptional() @IsInt() @Min(1) @Max(10) quantity?: number;
 }
 
+class VisitPhoneFixDto extends LocationDto {
+  @IsISO8601({strict:true}) @Matches(/(?:Z|[+-]\d{2}:\d{2})$/i) capturedAt!: string;
+}
+
+class VisitLocationConfirmationDto {
+  @IsIn(['PHONE','ADDRESS']) kind!: 'PHONE'|'ADDRESS';
+  @IsOptional() @IsString() @MaxLength(300) landmark?: string;
+  @IsOptional() @IsBoolean() confirmedFarAddress?: boolean;
+  @IsOptional() @ValidateNested() @Type(() => VisitPhoneFixDto) phoneFix?: VisitPhoneFixDto;
+}
+
 export class CreateRequestDto extends LocationDto {
   @IsOptional() @IsISO8601({ strict: true }) @Matches(/(?:Z|[+-]\d{2}:\d{2})$/i) scheduledAt?: string;
   @IsOptional() @IsIn(['INSTANT', 'OPEN', 'SCHEDULED']) bookingMode?: 'INSTANT' | 'OPEN' | 'SCHEDULED';
@@ -22,6 +33,7 @@ export class CreateRequestDto extends LocationDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsUUID('4', { each: true }) serviceIds?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => RequestItemInputDto) items?: RequestItemInputDto[];
   @IsIn(['GPS_CONFIRMED','MANUAL_PIN']) locationSource!: string;
+  @IsOptional() @ValidateNested() @Type(() => VisitLocationConfirmationDto) visitLocation?: VisitLocationConfirmationDto;
   @IsString() @MaxLength(400) addressText!: string;
   @IsBoolean() nonEmergencyConfirmed!: boolean;
   @IsOptional() @IsBoolean() prescriptionConfirmed?: boolean;

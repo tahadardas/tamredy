@@ -1,0 +1,1 @@
+ALTER TABLE care_requests ADD COLUMN instant_location_verified_at timestamptz;

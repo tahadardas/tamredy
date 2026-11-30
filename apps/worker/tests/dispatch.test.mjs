@@ -20,6 +20,7 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
     await db.exec(sql);
   }
   await db.exec(`
+    ALTER TABLE nurse_locations ADD COLUMN location_source text NOT NULL DEFAULT 'GPS';
     ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS marketplace_status text;
     CREATE TABLE IF NOT EXISTS care_request_items (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -72,14 +73,15 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
       SELECT b.owner_user_id,b.id,s.id,0,'MANUAL_PIN','دمشق',100,'SYP_NEW',2000 FROM beneficiaries b CROSS JOIN services s WHERE s.code='visit';
     INSERT INTO dispatch_jobs(request_id) SELECT id FROM care_requests;
     INSERT INTO users(phone_e164,role) VALUES
-      ('near-a','NURSE'), ('near-b','NURSE'), ('middle','NURSE'), ('far','NURSE'), ('stale','NURSE'), ('outside','NURSE');
+      ('near-a','NURSE'), ('near-b','NURSE'), ('middle','NURSE'), ('far','NURSE'), ('stale','NURSE'), ('outside','NURSE'), ('cached','NURSE');
     INSERT INTO nurses(user_id,verified,availability_intent,work_status,last_heartbeat_at)
       SELECT id,true,'AVAILABLE','AVAILABLE',now() FROM users WHERE role='NURSE';
     INSERT INTO nurse_locations(nurse_id,location,accuracy_m,recorded_at)
       SELECT n.id,d.distance,10,now()-d.age FROM nurses n JOIN users u ON u.id=n.user_id
-      JOIN (VALUES ('near-a',500,interval '0'), ('near-b',2500,interval '0'), ('middle',4500,interval '0'),
+      JOIN (VALUES ('near-a',500,interval '0'), ('near-b',2500,interval '0'), ('middle',4500,interval '0'), ('cached',600,interval '0'),
         ('far',8500,interval '0'), ('stale',800,interval '3 minutes'), ('outside',12000,interval '0')) d(phone,distance,age)
         ON d.phone=u.phone_e164;
+    UPDATE nurse_locations SET location_source='LAST_KNOWN' WHERE nurse_id=(SELECT n.id FROM nurses n JOIN users u ON u.id=n.user_id WHERE u.phone_e164='cached');
     INSERT INTO nurse_credentials(nurse_id,license_ref,expires_at,approved)
       SELECT id,'license',now()+interval '1 day',true FROM nurses;
     INSERT INTO nurse_financial_accounts(nurse_id,financial_model,credit_limit,prepaid_balance)

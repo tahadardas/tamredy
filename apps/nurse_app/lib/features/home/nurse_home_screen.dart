@@ -87,7 +87,7 @@ class NurseHomeScreen extends StatelessWidget {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'استقبال الطلبات متوقف بسبب التسويات المالية',
+                                      'استقبال الطلبات مقيّد ماليًا',
                                       style: aeroText(size: 14, weight: FontWeight.w800, color: tc.danger),
                                     ),
                                   ),
@@ -95,7 +95,9 @@ class NurseHomeScreen extends StatelessWidget {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'تجاوزت المستحقات النقدية غير الموردة الحد المسموح. راجع المركز المالي للتسوية.',
+                                session.finance.legacyReconciliationRequired
+                                    ? 'يحتاج الحساب القديم إلى مراجعة موثّقة من الإدارة.'
+                                    : 'راجع المركز المالي لمعرفة سبب التقييد وطريقة معالجته.',
                                 style: aeroText(size: 12.5, color: tc.textPrimary),
                               ),
                               const SizedBox(height: 6),
@@ -325,10 +327,10 @@ class _AvailabilityStatusCard extends StatelessWidget {
                   children: [
                     Text(st.label, style: aeroText(size: 15, weight: FontWeight.w800, color: tc.textPrimary)),
                     Text(
-                      lockedByAssignmentOrDebt
-                          ? 'مغلق مؤقتاً حتى إتمام العمل الحالي'
-                          : on
-                              ? 'تتلقى طلبات جديدة في منطقتك الآن'
+                      st == NurseReadinessState.ready
+                          ? 'تتلقى طلبات جديدة في منطقتك الآن'
+                          : lockedByAssignmentOrDebt || on
+                              ? 'استقبال العروض الفورية غير متاح حاليًا'
                               : 'فعّل التوفر لبدء استقبال العروض الفورية',
                       style: aeroText(size: 12, color: tc.textSecondary),
                     ),
@@ -343,7 +345,8 @@ class _AvailabilityStatusCard extends StatelessWidget {
               ),
             ],
           ),
-          if (st != NurseReadinessState.ready && st != NurseReadinessState.offline) ...[
+          if (st != NurseReadinessState.ready &&
+              (st != NurseReadinessState.offline || store.unmetRequirements.isNotEmpty)) ...[
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(10),
@@ -355,7 +358,9 @@ class _AvailabilityStatusCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      st.description,
+                      store.unmetRequirements.isEmpty
+                          ? st.description
+                          : store.unmetRequirements.join('\n'),
                       style: aeroText(size: 12, color: tc.textPrimary, height: 1.45),
                     ),
                   ),

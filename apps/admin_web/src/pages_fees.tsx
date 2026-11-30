@@ -1,3 +1,4 @@
+import { createBrowserUuid } from './browser_uuid';
 import {msgOf} from './session';
 import {sendJson} from './session';
 import {useEffect, useRef, useState} from 'react';
@@ -97,22 +98,47 @@ export function FeesSettings({live}: {live: Live}) {
   </>;
 }
 
+type DuesAccount = {
+  nurse_id: string;
+  name: string;
+  currency_code: string | null;
+  visits: number;
+  balance: string;
+  blocked: boolean;
+  reconciliation_required: boolean;
+  financial_status: string;
+};
+
 export function Dues({live}: {live: Live}) {
   const {data, err, load} = useApi(live, '/v1/admin/dues');
   const [amount, setAmount] = useState<Record<string, string>>({});
+  const [currencyByNurse, setCurrencyByNurse] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState('');
   const attempts = useRef(new Map<string,string>());
   const inFlight = useRef(new Set<string>());
   if (!live) return <NeedLogin title="مستحقات الشركة"/>;
-  const items: any[] = data?.items ?? [];
-  async function settle(nurseId: string, currencyCode: string, direction: 'FROM_NURSE' | 'TO_NURSE') {
+  const items: DuesAccount[] = data?.items ?? [];
+  const byNurse = new Map<string, DuesAccount[]>();
+  for (const account of items) {
+    const accounts = byNurse.get(account.nurse_id) ?? [];
+    accounts.push(account);
+    byNurse.set(account.nurse_id, accounts);
+  }
+  async function settle(account: DuesAccount) {
+    const {nurse_id:nurseId,currency_code:currencyCode} = account;
+    if (!currencyCode || account.financial_status!=='FINANCIAL_CONFIGURED') return;
     const accountKey = `${nurseId}:${currencyCode}`;
     const value=Number(amount[accountKey]);
-    if (!Number.isSafeInteger(value) || value<1 || inFlight.current.has(accountKey)) return;
+    const balance=Number(account.balance);
+    if (!Number.isSafeInteger(value) || value<1 || value>Math.min(1_000_000_000,Math.abs(balance)) ||
+        !Number.isFinite(balance) || inFlight.current.has(accountKey)) return;
+    const direction=balance>0 ? 'FROM_NURSE' : 'TO_NURSE';
     const attempt=JSON.stringify([nurseId,currencyCode,direction,value]);
-    const key=attempts.current.get(attempt) ?? crypto.randomUUID();
+    const key=attempts.current.get(attempt) ?? createBrowserUuid();
     attempts.current.set(attempt,key);
     inFlight.current.add(accountKey);
+    setPending(current=>({...current,[accountKey]:true}));
     setMsg('');
     try {
       await sendJson('POST', `/v1/admin/dues/${nurseId}/settle`,
@@ -123,19 +149,52 @@ export function Dues({live}: {live: Live}) {
       await load();
     }
     catch (e) { setMsg(`تعذر التسجيل: ${msgOf(e)}`); }
-    finally { inFlight.current.delete(accountKey); }
+    finally {
+      inFlight.current.delete(accountKey);
+      setPending(current=>({...current,[accountKey]:false}));
+    }
   }
+  const rows = Array.from(byNurse, ([nurseId, accounts]) => {
+    const account = accounts.find(item => item.currency_code === currencyByNurse[nurseId]) ??
+      accounts.find(item => item.financial_status === 'FINANCIAL_CONFIGURED') ?? accounts[0]!;
+    const key = `${nurseId}:${account.currency_code}`;
+    const balance = Number(account.balance);
+    const maxAmount = Math.min(1_000_000_000,Math.floor(Math.abs(balance)));
+    const value = amount[key] ?? '';
+    const valid = /^\d+$/.test(value) && Number(value)>=1 && Number(value)<=maxAmount;
+    const currencies = accounts.filter(item => item.currency_code);
+    const currency = currencies.length
+      ? <select aria-label={`عملة تسوية ${account.name}`} value={account.currency_code ?? ''}
+          onChange={e => {setCurrencyByNurse(current=>({...current,[nurseId]:e.target.value}));setMsg('');}}>
+          {currencies.map(item => <option key={item.currency_code!} value={item.currency_code!}>{item.currency_code}</option>)}
+        </select>
+      : '—';
+    let settlement = <>—</>;
+    if (account.currency_code && account.financial_status==='FINANCIAL_CONFIGURED' && Number.isFinite(balance) && maxAmount>0) {
+      settlement = <span className="acts">
+        <input className="amt" aria-label={`مبلغ التسوية ${account.currency_code}`} type="number" min={1} max={maxAmount} step={1}
+          placeholder="المبلغ" value={value} disabled={pending[key]}
+          onChange={e=>setAmount(current=>({...current,[key]:e.target.value}))}/>
+        <button className="pill on" disabled={!valid || pending[key]} onClick={() => void settle(account)}>
+          {balance>0 ? 'استلمتُ منه' : 'دفعتُ له'}
+        </button>
+        <small className="hint">الحد الأقصى {n(maxAmount)} {account.currency_code}</small>
+      </span>;
+    }
+    return [account.name, account.visits, currency,
+      <b style={{color: balance > 0 ? '#b12f3e' : '#05866b'}}><bdi dir="ltr">{account.currency_code ? account.balance : '—'}</bdi></b>,
+      account.financial_status==='FINANCIAL_SETUP_REQUIRED' ? 'يتطلب إعدادًا ماليًا'
+        : account.reconciliation_required ? 'يتطلب تسوية تاريخية' : account.blocked ? 'موقوف عن الطلبات' : 'سليم',
+      settlement];
+  });
   return <>
     <div className="stats three">
       <div className="stat"><span>إجمالي مستحق للشركة على الممرضين</span><strong>{Object.entries(data?.totalsByCurrency ?? {}).map(([currency, total]) => `${n(Number(total))} ${currency}`).join(' / ') || '—'}</strong></div>
       <div className="stat"><span>ممرضون عليهم مستحقات</span><strong>{items.filter(i => Number(i.balance) > 0).length}</strong></div>
-      <div className="stat"><span>موقوف استقبالهم لتجاوز الحد</span><strong>{items.filter(i => i.blocked).length}</strong></div>
+      <div className="stat"><span>موقوفون عن استقبال الطلبات لأسباب مالية</span><strong>{Array.from(byNurse.values()).filter(accounts => accounts.some(i => i.blocked)).length}</strong></div>
     </div>
     <Panel title="مستحقات الشركة من الممرضين">
-      <Table head={['الممرض', 'زيارات مدفوعة', 'الرصيد (+ عليه للشركة / − للشركة عليها)', 'الحالة', 'تسوية']} rows={items.map(i => [i.name, i.visits, <b style={{color: Number(i.balance) > 0 ? '#b12f3e' : '#05866b'}}>{i.currency_code ? `${i.balance} ${i.currency_code}` : '—'}</b>,
-        i.financial_status==='FINANCIAL_SETUP_REQUIRED' ? 'يتطلب إعدادًا ماليًا' : i.blocked ? 'موقوف عن الطلبات' : i.reconciliation_required ? 'يتطلب تسوية تاريخية' : 'سليم',
-        i.currency_code && i.financial_status==='FINANCIAL_CONFIGURED' ? <span className="acts"><input className="amt" type="number" placeholder="المبلغ" value={amount[`${i.nurse_id}:${i.currency_code}`] ?? ''} onChange={e => setAmount({...amount, [`${i.nurse_id}:${i.currency_code}`]: e.target.value})}/>
-          <button className="pill on" onClick={() => void settle(i.nurse_id, i.currency_code, 'FROM_NURSE')}>استلمتُ منه</button><button className="pill" onClick={() => void settle(i.nurse_id, i.currency_code, 'TO_NURSE')}>دفعتُ له</button></span> : '—'])}/>
+      <Table head={['الممرض', 'زيارات مدفوعة', 'عملة التسوية', 'الرصيد (+ عليه للشركة / − للشركة عليها)', 'الحالة', 'تسوية']} rows={rows}/>
       {msg && <p className="hint err">{msg}</p>}{err && <p className="hint err">{err}</p>}
     </Panel>
     <Notice>الممرض يقبض نقدًا من المريض ثم يسلّم الشركة حصتها (المبلغ المدفوع − نصيبه). يُحسب المركز المالي من القيود المرحّلة لكل عملة. إن كان الرصيد سالبًا فالشركة مدينة للممرض (مثلًا عند خصومات كبيرة تتحمّلها الشركة). كل تسوية تُسجَّل في سجل التدقيق.</Notice>

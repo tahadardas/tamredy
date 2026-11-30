@@ -1,3 +1,5 @@
+import { notifyMarketplaceNurses } from '../marketplace/marketplace-notifications.js';
+import { verifyVisitLocation } from './visit-location-policy.js';
 import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { FeatureCapabilitiesService } from '../capabilities/feature-capabilities.service.js';
 import { cancelRequest, cancellationClassification } from './cancellation.service.js';
@@ -60,10 +62,12 @@ export class RequestsService {
       if (dto.bookingMode !== 'OPEN' && (dto.openDurationMinutes !== undefined || dto.latestAcceptableArrivalAt)) {
         invalid('OPEN_MARKETPLACE_FIELDS_REQUIRE_OPEN_MODE');
       }
-      this.capabilities.assertBookingMode(dto.bookingMode ?? (dto.scheduledAt ? 'SCHEDULED' : 'INSTANT'));
+      const bookingMode = dto.bookingMode ?? (appointment ? 'SCHEDULED' : 'INSTANT');
+      this.capabilities.assertBookingMode(bookingMode);
       await this.capabilities.assertAccepting(client);
       const beneficiary = await client.query(`SELECT id FROM beneficiaries WHERE id=$1 AND owner_user_id=$2 AND consent_status='GRANTED'`,[dto.beneficiaryId,userId]);
       if (!beneficiary.rowCount) forbidden();
+      const verifiedInstantLocation = verifyVisitLocation(dto,bookingMode);
 
       const composed = await this.pricingComposition.compose(client, {
         patientUserId: userId,
@@ -97,7 +101,6 @@ export class RequestsService {
       const needsClinicalApproval = clinicalRequirements.requiresPrescription || clinicalRequirements.requiresClinicalReview;
 
       const isOpenMode = dto.bookingMode === 'OPEN';
-      const bookingMode = isOpenMode ? 'OPEN' : (appointment ? 'SCHEDULED' : 'INSTANT');
       let initialStatus = 'OFFERING';
       if (isOpenMode) initialStatus = 'OPEN_FOR_PROPOSALS';
       else if (appointment) initialStatus = 'SCHEDULED';
@@ -132,6 +135,7 @@ export class RequestsService {
         latestArrivalAt?.toISOString() ?? null, areaId, needsClinicalApproval ? 'PENDING' : 'NOT_REQUIRED', openDurationMins
       ]);
       const request = r.rows[0];
+      if (verifiedInstantLocation) await client.query(`UPDATE care_requests SET instant_location_verified_at=statement_timestamp() WHERE id=$1`,[request.id]);
 
       // Save care_request_items snapshot for all selected services
       for (const it of canonicalItems) {
@@ -196,6 +200,7 @@ export class RequestsService {
           ],
         );
         await client.query('INSERT INTO request_events(request_id,actor_user_id,event_type) VALUES($1,$2,$3)',[request.id,userId,'marketplace.request.published']);
+        await notifyMarketplaceNurses(client,request.id);
       } else if (!needsClinicalApproval) {
         const policy = (await client.query("SELECT value FROM app_settings WHERE key='dispatch'")).rows[0]?.value;
         if (!appointment && process.env.OPEN_DISPATCH_ENABLED === 'true' && policy?.openEnabled === true) {

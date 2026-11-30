@@ -125,7 +125,7 @@ export class NurseMeController {
       return null;
     });
     const locationReason=locationUnavailable?'LIVE_LOCATION_UNAVAILABLE':
-      locationRejection(liveLoc??null,maxLocationAgeSeconds,maxLocationAccuracyMeters);
+      locationRejection(liveLoc?.locationSource === 'GPS' ? liveLoc : null,maxLocationAgeSeconds,maxLocationAccuracyMeters);
     const effectiveLocationAgeS=liveLoc
       ? Math.max(0,Math.floor((Date.now()-Math.min(liveLoc.capturedAt.getTime(),liveLoc.recordedAt.getTime()))/1000)) : null;
     const effectiveAccuracyM=liveLoc && Number.isFinite(liveLoc.accuracyMeters)?liveLoc.accuracyMeters:null;

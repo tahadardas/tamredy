@@ -5,6 +5,7 @@ import 'package:tamreedy_core/tamreedy_core.dart';
 class ConversationSummary {
   final String id;
   final String? requestId;
+  final bool isSupport;
   final String peerName;
   final String peerRoleLabel;
   final String? lastMessage;
@@ -14,6 +15,7 @@ class ConversationSummary {
   const ConversationSummary({
     required this.id,
     this.requestId,
+    this.isSupport = false,
     required this.peerName,
     this.peerRoleLabel = 'ممرض مرخص معتمد',
     this.lastMessage,
@@ -21,15 +23,22 @@ class ConversationSummary {
     this.unreadCount = 0,
   });
 
-  factory ConversationSummary.fromJson(Map<String, dynamic> j) => ConversationSummary(
+  factory ConversationSummary.fromJson(Map<String, dynamic> j) {
+    final support = j['type'] == 'SUPPORT';
+    final last = j['last_message'];
+    final peers = j['participants'];
+    final peer = peers is List && peers.isNotEmpty ? peers.first : null;
+    return ConversationSummary(
         id: '${j['id'] ?? ''}',
         requestId: j['request_id']?.toString(),
-        peerName: '${j['peer_name'] ?? j['nurse_name'] ?? j['other_party_name'] ?? 'فريق التمريض'}',
-        peerRoleLabel: '${j['peer_role_label'] ?? 'ممرض مرخص معتمد'}',
-        lastMessage: j['last_message_text']?.toString() ?? j['last_message']?.toString(),
-        updatedAt: DateTime.tryParse('${j['last_message_at'] ?? j['updated_at'] ?? ''}')?.toLocal(),
+        isSupport: support,
+        peerName: support ? 'الدعم الفني' : '${(peer is Map ? peer['displayName'] : null) ?? j['peer_name'] ?? j['nurse_name'] ?? 'فريق التمريض'}',
+        peerRoleLabel: support ? 'دعم تمريضي' : '${j['peer_role_label'] ?? 'ممرض مرخص معتمد'}',
+        lastMessage: (last is Map ? last['content'] : j['last_message_text'])?.toString(),
+        updatedAt: DateTime.tryParse('${(last is Map ? last['createdAt'] : null) ?? j['last_message_at'] ?? j['updated_at'] ?? ''}')?.toLocal(),
         unreadCount: (num.tryParse('${j['unread_count'] ?? 0}') ?? 0).toInt(),
       );
+  }
 }
 
 class ConversationsStore extends ChangeNotifier {

@@ -1,11 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../core/nurse_session_coordinator.dart';
 
 class MarketplaceScreen extends StatefulWidget {
   final NurseSessionCoordinator session;
+  final bool active;
 
-  const MarketplaceScreen({super.key, required this.session});
+  const MarketplaceScreen({
+    super.key,
+    required this.session,
+    required this.active,
+  });
 
   @override
   State<MarketplaceScreen> createState() => _MarketplaceScreenState();
@@ -15,6 +22,50 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   int _subTab = 0; // 0: available, 1: my proposals, 2: visit history
   String _sortBy = 'nearest';
   bool _onlySaved = false;
+  late final AppLifecycleListener _lifecycle;
+  Timer? _availableRefresh;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: _refreshWhenVisible,
+      onStateChange: (state) {
+        if (state != AppLifecycleState.resumed) _availableRefresh?.cancel();
+      },
+    );
+    _refreshWhenVisible();
+  }
+
+  @override
+  void didUpdateWidget(covariant MarketplaceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active) _refreshWhenVisible();
+    if (!widget.active) _availableRefresh?.cancel();
+  }
+
+  void _refreshWhenVisible() {
+    if (!widget.active) return;
+    _availableRefresh?.cancel();
+    _availableRefresh = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (widget.active && _subTab == 0) {
+        unawaited(widget.session.marketplace.refreshAvailable());
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.active && widget.session.canUseOpenMarketplace) {
+        unawaited(widget.session.marketplace.refreshAll());
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    _availableRefresh?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   Future<void> _openSubmitProposalSheet(Map<String, dynamic> req) async {
     if (!widget.session.canUseOpenMarketplace) return;
@@ -314,6 +365,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                 return RefreshIndicator(
                   onRefresh: () => store.refreshAll(),
                   child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(16),
                     children: [
                       SingleChildScrollView(

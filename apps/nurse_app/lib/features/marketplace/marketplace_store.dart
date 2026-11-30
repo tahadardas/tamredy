@@ -33,9 +33,13 @@ class MarketplaceStore extends ChangeNotifier {
   List<Map<String, dynamic>> completedHistory = const [];
 
   int _sessionGen = 0;
+  int _listingGen = 0;
+  bool _listingBusy = false;
 
   void resetForSessionChange() {
     _sessionGen++;
+    _listingGen++;
+    _listingBusy = false;
     requests = const [];
     myProposals = const [];
     completedHistory = const [];
@@ -54,27 +58,21 @@ class MarketplaceStore extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final results = await Future.wait([
-        _canUseOpenMarketplace()
-            ? api.getMarketplaceRequests(maxDistanceKm: maxDistanceKm)
-            : Future<List<dynamic>>.value(const []),
+      final listing = _refreshListing(silent: silent);
+      final results = await Future.wait<List<dynamic>>([
         api.getMyProposals().catchError((_) => const []),
         api.getList('/v1/nurse/me/history').catchError((_) => const []),
       ]);
+      await listing;
       if (gen != _sessionGen) return;
-      requests = results[0]
+      myProposals = results[0]
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
-      myProposals = results[1]
+      completedHistory = results[1]
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
-      completedHistory = results[2]
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-      error = null;
     } catch (e) {
       if (gen != _sessionGen) return;
       if (!silent) {
@@ -83,6 +81,34 @@ class MarketplaceStore extends ChangeNotifier {
     } finally {
       if (gen == _sessionGen) {
         loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> refreshAvailable() async {
+    if (kDemoMode || _listingBusy || !_canUseOpenMarketplace()) return;
+    await _refreshListing(silent: true);
+  }
+
+  Future<void> _refreshListing({required bool silent}) async {
+    final generation = ++_listingGen;
+    _listingBusy = true;
+    try {
+      final rows = _canUseOpenMarketplace()
+          ? await api.getMarketplaceRequests(maxDistanceKm: maxDistanceKm)
+          : const <dynamic>[];
+      if (generation != _listingGen) return;
+      requests = rows.whereType<Map>().map(Map<String, dynamic>.from).toList();
+      error = null;
+    } catch (e) {
+      if (generation != _listingGen) return;
+      if (!silent || requests.isEmpty) {
+        error = explainError(e, fallback: 'تعذر تحميل السوق المفتوح');
+      }
+    } finally {
+      if (generation == _listingGen) {
+        _listingBusy = false;
         notifyListeners();
       }
     }
@@ -136,6 +162,7 @@ class MarketplaceStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _listingGen++;
     _sub.cancel();
     super.dispose();
   }

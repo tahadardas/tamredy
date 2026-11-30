@@ -36,7 +36,11 @@ export class MarketplaceService {
 
     let sql = `
       WITH current_nurse AS (
-        SELECT nl.location FROM nurse_locations nl WHERE nl.nurse_id=$2
+        SELECT nl.location FROM nurse_locations nl
+        JOIN device_sessions ds ON ds.id=nl.session_id AND ds.user_id=$1 AND ds.revoked_at IS NULL
+        WHERE nl.nurse_id=$2 AND nl.location_source='GPS' AND nl.accuracy_m<=100
+          AND least(nl.captured_at,nl.received_at)>=statement_timestamp()-interval '2 minutes'
+          AND greatest(nl.captured_at,nl.received_at)<=statement_timestamp()+interval '30 seconds'
       )
       SELECT cr.id,
              cr.booking_mode,

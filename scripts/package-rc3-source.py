@@ -20,6 +20,7 @@ RELEASE_FILES = ("common.sh", "preflight.sh", "backup.sh", "deploy.sh", "verify.
                  "images.override.yml", "release-checks.py")
 REQUIRED = set(SOURCE_PATHS[:5]) | {
     "apps/api/package.json", "apps/worker/package.json", "apps/admin_web/package.json",
+    "apps/api/src/cache/reference-cache.service.ts",
     "infra/db/migrate.mjs", "infra/docker/docker-compose.prod.yml", "infra/docker/Dockerfile.api",
     "infra/docker/Dockerfile.worker", "infra/docker/Dockerfile.admin", "infra/docker/nginx-admin.conf",
     "infra/docker/coturn.conf", "packages/backend-policy/schema.mjs",
@@ -37,8 +38,10 @@ def hashes(path):
 
 def allow_file(path):
     name = path.name.lower()
-    forbidden = {"node_modules", "dist", "coverage", "build", "cache", ".cache", ".git", "secrets", "uploads",
+    forbidden = {"node_modules", "dist", "coverage", "build", ".cache", ".git", "secrets", "uploads",
                  "backup", "backups", "uploads-data", "patient-files"}
+    if path.parts[:4] != ("apps", "api", "src", "cache"):
+        forbidden.add("cache")
     return (not forbidden.intersection(part.lower() for part in path.parts)
             and (not name.startswith(".env") or name in (".env.example", ".env.prod.example"))
             and name not in {"key.properties", "local.properties", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
@@ -80,7 +83,14 @@ def copy_source(snapshot, stage):
 
 def archives(stage, files, output):
     tar_path, zip_path = (output / name for name in ("tamreedy-server.tar.gz", "tamreedy-server.zip"))
+    directories = sorted({str(parent) for name in files for parent in PurePosixPath(name).parents
+                          if parent != PurePosixPath(".")})
     with tarfile.open(tar_path, "w:gz", compresslevel=6) as archive:
+        for name in directories:
+            directory = tarfile.TarInfo(name)
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            archive.addfile(directory)
         for name, entry in sorted(files.items()):
             with (stage / name).open("rb") as inp:
                 archive.addfile(entry, inp)
@@ -92,7 +102,10 @@ def archives(stage, files, output):
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, (stage / name).read_bytes())
     with tarfile.open(tar_path) as tar, zipfile.ZipFile(zip_path) as zipped:
-        if set(tar.getnames()) != set(files) or set(zipped.namelist()) != set(files) or zipped.testzip():
+        tar_directories = {entry.name: entry.mode for entry in tar if entry.isdir()}
+        if (tar_directories != dict.fromkeys(directories, 0o755)
+                or set(tar.getnames()) != set(files) | set(directories)
+                or set(zipped.namelist()) != set(files) or zipped.testzip()):
             raise ValueError("Unexpected or damaged release archive contents")
         for name in files:
             actual = (stage / name).read_bytes()

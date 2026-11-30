@@ -1,3 +1,4 @@
+import { createBrowserUuid } from './browser_uuid';
 import {toast} from './toast';
 /** Admin session handling.
  *  - The access token lives ONLY in memory.
@@ -23,10 +24,10 @@ const deviceId = (() => {
   try {
     const existing = sessionStorage.getItem(DEVICE);
     if (existing) return existing;
-    const created = crypto.randomUUID();
+    const created = createBrowserUuid();
     sessionStorage.setItem(DEVICE, created);
     return created;
-  } catch { return crypto.randomUUID(); }
+  } catch { return createBrowserUuid(); }
 })();
 
 async function raw(path: string, init: RequestInit = {}, token = access) {
@@ -129,6 +130,14 @@ const messages: Record<string, string> = {
   INVALID_PAGINATION: 'ترقيم الصفحات غير صالح', INVALID_REQUEST: 'الطلب غير صالح', INVALID_STATE_TRANSITION: 'هذه العملية غير مسموحة في الحالة الحالية', REPUTATION_AND_COMMISSION_REQUIRED: 'أدخل حدّ السمعة والعمولة معًا',
   // money
   SETTLEMENT_REQUIRED: 'أدخل بيانات التسوية', ALREADY_PAID: 'سُدّد المبلغ مسبقًا', NOT_BILLED_YET: 'لم تُصدر الفاتورة بعد', NOT_COMPLETED_YET: 'الزيارة لم تكتمل بعد', WALLET_NOT_ENABLED: 'المحفظة غير مفعّلة', TIPS_DISABLED: 'البقشيش غير مفعّل',
+  SETTLEMENT_EXCEEDS_OUTSTANDING_AMOUNT: 'المبلغ يتجاوز الرصيد المستحق لهذا الاتجاه ولهذه العملة. حدّث الرصيد وأعد المحاولة.',
+  FINANCIAL_SETUP_REQUIRED: 'هيّئ الحساب المالي لهذه العملة قبل تسجيل التسوية.',
+  LEGACY_RECONCILIATION_REQUIRED: 'يتطلب الحساب التاريخي تسوية موثّقة وإثبات العملة.',
+  LEGACY_RESERVATIONS_UNRESOLVED: 'يوجد حجز مالي قديم غير محسوم. أحِل الحساب إلى المسؤول المالي قبل التوثيق.',
+  LEGACY_CURRENCY_PROOF_REQUIRED: 'راجع القيد المثبت للرصيد القديم وعملته مع المسؤول المالي.',
+  LEGACY_RECONCILIATION_NOT_PENDING: 'مراجعة هذا الحساب القديم ليست معلّقة. حدّث بيانات الحساب.',
+  FINANCIAL_ACCOUNT_VERSION_CONFLICT: 'تغيّر الحساب أثناء المراجعة. حدّث البيانات قبل التوثيق.',
+  FINANCIAL_IDEMPOTENCY_KEY_REUSED: 'تغيّرت بيانات التسوية. حدّث الرصيد قبل المحاولة مرة أخرى.',
   // patients app flows (shown if staff screens ever surface them)
   PROMO_NOT_FOUND: 'كود الخصم غير موجود', PROMO_EXPIRED: 'كود الخصم منتهي', PROMO_INACTIVE: 'كود الخصم غير فعّال', PROMO_EXHAUSTED: 'استُنفد كود الخصم', PROMO_ALREADY_USED: 'استُخدم الكود سابقًا',
   REFERRAL_DISABLED: 'برنامج الإحالة غير مفعّل', ROUTES_NOT_CONFIGURED: 'خدمة الخرائط غير مضبوطة', ROUTES_UPSTREAM_ERROR: 'تعذر الاتصال بخدمة الخرائط',

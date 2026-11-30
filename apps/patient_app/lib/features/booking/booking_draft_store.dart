@@ -10,19 +10,6 @@ import '../catalog/catalog_store.dart';
 
 enum EstimateStatus { verified, unavailable, stale }
 
-class RegionArea {
-  final String governorate;
-  final String name;
-  final double? lat;
-  final double? lng;
-  const RegionArea({
-    required this.governorate,
-    required this.name,
-    this.lat,
-    this.lng,
-  });
-}
-
 class SavedPlaceModel {
   final String id;
   final String label;
@@ -165,7 +152,6 @@ class BookingDraftStore extends ChangeNotifier {
   bool loadingBeneficiaries = false;
 
   List<SavedPlaceModel> savedPlaces = [];
-  List<RegionArea> regions = [];
   LatLng? locationPoint;
   String addressLabel = '';
   String addressDetails = '';
@@ -173,6 +159,30 @@ class BookingDraftStore extends ChangeNotifier {
   String locationSource = 'MANUAL_PIN';
   bool locatingGps = false;
   String? locationError;
+  Position? _phoneFix;
+  bool addressPinConfirmed = false;
+  bool farAddressConfirmed = false;
+  int mapSelectionRevision = 0;
+
+  bool get phoneFixFresh {
+    final fix = _phoneFix;
+    if (fix == null) return false;
+    final age = DateTime.now().difference(fix.timestamp);
+    return age >= const Duration(seconds: -30) && age <= const Duration(minutes: 2);
+  }
+
+  bool get isFarVisitAddress {
+    final point = locationPoint;
+    final fix = _phoneFix;
+    return point != null && fix != null && locationSource == 'MANUAL_PIN' &&
+        Geolocator.distanceBetween(point.latitude, point.longitude, fix.latitude, fix.longitude) > 500;
+  }
+
+  void confirmAddressPin(bool value) {
+    addressPinConfirmed = value;
+    farAddressConfirmed = false;
+    notifyListeners();
+  }
 
   // Step 3: Booking mode, schedule & clinical attachment
   String bookingMode = 'INSTANT'; // INSTANT | OPEN | SCHEDULED
@@ -459,7 +469,6 @@ class BookingDraftStore extends ChangeNotifier {
       catalog.load(),
       loadBeneficiaries(),
       loadSavedPlaces(),
-      loadRegions(),
       loadSchedulingPolicy(),
     ]);
     if (generation != _sessionGeneration) return;
@@ -629,6 +638,9 @@ class BookingDraftStore extends ChangeNotifier {
     }
     _requireCurrent(generation);
     locationPoint = chosen.point;
+    mapSelectionRevision++;
+    addressPinConfirmed = false;
+    farAddressConfirmed = false;
     addressLabel = chosen.formattedAddress.isNotEmpty
         ? chosen.formattedAddress
         : chosen.label;
@@ -639,69 +651,6 @@ class BookingDraftStore extends ChangeNotifier {
     _invalidateSubmissionKey();
     await _persistDraft();
     notifyListeners();
-  }
-
-  Future<void> loadRegions() async {
-    final generation = _sessionGeneration;
-    if (kDemoMode) {
-      regions = const [
-        RegionArea(
-          governorate: 'دمشق',
-          name: 'المزة',
-          lat: 33.5000,
-          lng: 36.2500,
-        ),
-        RegionArea(
-          governorate: 'دمشق',
-          name: 'المالكي',
-          lat: 33.5200,
-          lng: 36.2800,
-        ),
-        RegionArea(
-          governorate: 'دمشق',
-          name: 'كفرسوسة',
-          lat: 33.4930,
-          lng: 36.2760,
-        ),
-        RegionArea(
-          governorate: 'ريف دمشق',
-          name: 'جرمانا',
-          lat: 33.4750,
-          lng: 36.3500,
-        ),
-      ];
-      notifyListeners();
-      return;
-    }
-    try {
-      final d = await api.getMap(
-        '/v1/catalog/regions',
-        cancelToken: _sessionReads,
-      );
-      if (generation != _sessionGeneration) return;
-      final list = <RegionArea>[];
-      for (final g in (d['governorates'] as List? ?? const [])) {
-        if (g is! Map) continue;
-        final govName = '${g['name'] ?? ''}';
-        for (final a in (g['areas'] as List? ?? const [])) {
-          if (a is! Map) continue;
-          list.add(
-            RegionArea(
-              governorate: govName,
-              name: '${a['name'] ?? ''}',
-              lat: double.tryParse('${a['lat'] ?? ''}'),
-              lng: double.tryParse('${a['lng'] ?? ''}'),
-            ),
-          );
-        }
-      }
-      regions = list;
-      notifyListeners();
-    } catch (error) {
-      if (generation != _sessionGeneration) return;
-      prerequisitesError = explainError(error, fallback: 'تعذر تحميل المناطق');
-      notifyListeners();
-    }
   }
 
   Future<void> loadSchedulingPolicy() async {
@@ -725,7 +674,7 @@ class BookingDraftStore extends ChangeNotifier {
     }
   }
 
-  Future<bool> captureGpsLocation() async {
+  Future<bool> captureGpsLocation({bool verifyOnly = false}) async {
     final generation = _sessionGeneration;
     locationError = null;
     locatingGps = true;
@@ -766,17 +715,27 @@ class BookingDraftStore extends ChangeNotifier {
         ),
       );
       if (generation != _sessionGeneration) return false;
+      if (pos.isMocked || !pos.accuracy.isFinite || pos.accuracy < 0 || pos.accuracy > 100 ||
+          DateTime.now().difference(pos.timestamp).abs() > const Duration(minutes: 2)) {
+        locationError = 'تعذر التحقق من موقع حديث بدقة كافية. فعّل الموقع الدقيق وأعد المحاولة.';
+        return false;
+      }
+      _phoneFix = pos;
+      farAddressConfirmed = false;
+      if (verifyOnly) return true;
       locationPoint = LatLng(pos.latitude, pos.longitude);
+      mapSelectionRevision++;
       accuracyMeters = pos.accuracy;
       locationSource = 'GPS_CONFIRMED';
-      if (addressLabel.isEmpty) addressLabel = 'موقعي الحالي';
+      addressLabel = 'موقعي الحالي';
+      addressPinConfirmed = false;
       _invalidateSubmissionKey();
       await _persistDraft();
       return true;
     } catch (_) {
       if (generation != _sessionGeneration) return false;
       locationError =
-          'تعذر التقاط إشارة GPS حالياً. حدّد موقعك على الخريطة أو اختر المنطقة.';
+          'تعذر التقاط إشارة GPS. أعد المحاولة، أو اختر السوق المفتوح لعنوان مثبت على الخريطة.';
       return false;
     } finally {
       if (generation == _sessionGeneration) {
@@ -787,13 +746,22 @@ class BookingDraftStore extends ChangeNotifier {
   }
 
   void setMapPoint(LatLng point, String resolvedLabel, {double? accuracy}) {
+    if (point == locationPoint) {
+      if (resolvedLabel.trim().isNotEmpty) {
+        addressLabel = resolvedLabel.trim();
+        notifyListeners();
+      }
+      return;
+    }
     locationPoint = point;
+    addressPinConfirmed = false;
+    farAddressConfirmed = false;
     if (resolvedLabel.trim().isNotEmpty) {
       addressLabel = resolvedLabel.trim();
     } else if (addressLabel.isEmpty) {
       addressLabel = 'الموقع المحدد على الخريطة';
     }
-    if (accuracy != null) accuracyMeters = accuracy;
+    accuracyMeters = accuracy ?? 0;
     locationSource = 'MANUAL_PIN';
     locationError = null;
     _invalidateSubmissionKey();
@@ -805,6 +773,23 @@ class BookingDraftStore extends ChangeNotifier {
     addressDetails = details;
     _persistDraft();
     notifyListeners();
+  }
+
+  String? get visitLocationIssue {
+    if (kDemoMode) return null;
+    if (locationSource == 'GPS_CONFIRMED') {
+      return phoneFixFresh ? null : 'حدّث موقعك من GPS قبل إرسال الطلب.';
+    }
+    if (!addressPinConfirmed || addressDetails.trim().length < 3) {
+      return 'أكّد دبوس الزيارة وأضف معلمًا واضحًا للعنوان.';
+    }
+    if (bookingMode == 'INSTANT' && !phoneFixFresh) {
+      return 'حدّث موقع الهاتف للتحقق من الدبوس، أو استخدم السوق المفتوح.';
+    }
+    if (bookingMode == 'INSTANT' && isFarVisitAddress && !farAddressConfirmed) {
+      return 'أكّد أن العنوان البعيد هو المكان الذي سيقصده الممرض.';
+    }
+    return null;
   }
 
   void updateCapabilities(ServerCapabilities next) {
@@ -881,6 +866,12 @@ class BookingDraftStore extends ChangeNotifier {
       notifyListeners();
       return null;
     }
+    final issue = visitLocationIssue;
+    if (issue != null) {
+      submitError = issue;
+      notifyListeners();
+      return null;
+    }
     if (bookingMode == 'SCHEDULED' && scheduledAt == null) {
       submitError = 'يرجى اختيار تاريخ ووقت الزيارة المجدولة.';
       notifyListeners();
@@ -941,8 +932,20 @@ class BookingDraftStore extends ChangeNotifier {
         ],
         'latitude': pt.latitude,
         'longitude': pt.longitude,
-        'accuracyMeters': accuracyMeters.round(),
+        'accuracyMeters': accuracyMeters,
         'locationSource': locationSource,
+        'visitLocation': {
+          'kind': locationSource == 'GPS_CONFIRMED' ? 'PHONE' : 'ADDRESS',
+          if (locationSource == 'MANUAL_PIN') 'landmark': addressDetails.trim(),
+          if (farAddressConfirmed) 'confirmedFarAddress': true,
+          if (_phoneFix case final fix? when locationSource == 'GPS_CONFIRMED' || bookingMode == 'INSTANT')
+            'phoneFix': {
+              'latitude': fix.latitude,
+              'longitude': fix.longitude,
+              'accuracyMeters': fix.accuracy,
+              'capturedAt': fix.timestamp.toUtc().toIso8601String(),
+            },
+        },
         'addressText': fullAddress.isEmpty
             ? 'الموقع المحدد على الخريطة'
             : fullAddress,
@@ -1244,8 +1247,11 @@ class BookingDraftStore extends ChangeNotifier {
     selectedBeneficiaryId = null;
     loadingBeneficiaries = false;
     savedPlaces = [];
-    regions = [];
     locationPoint = null;
+    _phoneFix = null;
+    addressPinConfirmed = false;
+    farAddressConfirmed = false;
+    mapSelectionRevision++;
     accuracyMeters = 0;
     addressLabel = '';
     addressDetails = '';

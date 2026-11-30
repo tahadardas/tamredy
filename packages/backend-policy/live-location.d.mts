@@ -1,6 +1,6 @@
 export interface SharedLocation {
  latitude:number; longitude:number; accuracyMeters:number; capturedAt:Date; recordedAt:Date;
- sequenceNumber:number|null; sessionId:string|null; source:'redis'|'postgres';
+ sequenceNumber:number|null; sessionId:string|null; source:'redis'|'postgres'; locationSource?:string|null;
 }
 export type LocationFix = Pick<SharedLocation,'latitude'|'longitude'|'accuracyMeters'|'capturedAt'|'recordedAt'>;
 export interface LocationRedis { hgetall(key:string):Promise<Record<string,string>> }

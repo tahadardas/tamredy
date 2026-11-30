@@ -244,7 +244,8 @@ export class ProposalsService {
     if (!req) throw new NotFoundException({ code: 'REQUEST_NOT_FOUND' });
 
     const res = await this.db.query(
-      `SELECT mp.id,
+      `WITH rating_prior AS (SELECT commission_global_mean() AS mean)
+       SELECT mp.id,
               mp.status,
               mp.proposed_arrival_at,
               mp.estimated_service_minutes,
@@ -256,16 +257,31 @@ export class ProposalsService {
               u.id AS nurse_user_id,
               -- Nurse professional presentation (no private phone or address)
               u.display_name AS nurse_name,
-              coalesce(n.reputation_score, 5.0) AS nurse_rating,
-              coalesce(n.completed_orders_count, 0) AS completed_orders_count,
-              nc.license_ref AS license_tail
+              (5 * rating_prior.mean + stats.stars) / (5 + stats.reviews) AS nurse_rating,
+              stats.completed_orders_count,
+              credential.license_tail
        FROM marketplace_proposals mp
        JOIN nurses n ON n.id = mp.nurse_id
        JOIN users u ON u.id = n.user_id
-       LEFT JOIN nurse_credentials nc ON nc.nurse_id = n.id AND nc.approved = true
+       CROSS JOIN rating_prior
+       CROSS JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE v.outcome = 'COMPLETED')::int AS completed_orders_count,
+                count(vr.stars) AS reviews, coalesce(sum(vr.stars), 0) AS stars
+         FROM request_assignments a
+         JOIN visits v ON v.assignment_id = a.id
+         LEFT JOIN visit_reviews vr ON vr.visit_id = v.id AND vr.reviewer_role = 'PATIENT'
+         WHERE a.nurse_id = n.id
+       ) stats
+       LEFT JOIN LATERAL (
+         SELECT CASE WHEN length(nc.license_ref) > 4 THEN right(nc.license_ref, 4) END AS license_tail
+         FROM nurse_credentials nc
+         WHERE nc.nurse_id = n.id AND nc.approved AND nc.expires_at > statement_timestamp()
+         ORDER BY nc.expires_at DESC, nc.id
+         LIMIT 1
+       ) credential ON true
        WHERE mp.request_id = $1
          AND (mp.status = 'PENDING' AND mp.expires_at > now() OR mp.status = 'ACCEPTED')
-       ORDER BY mp.proposed_arrival_at ASC, mp.created_at ASC`,
+       ORDER BY mp.proposed_arrival_at, mp.created_at, mp.id`,
       [requestId],
     );
 

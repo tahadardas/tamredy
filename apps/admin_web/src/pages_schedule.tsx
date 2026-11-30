@@ -1,3 +1,4 @@
+import { createBrowserUuid } from './browser_uuid';
 import {useEffect, useState} from 'react';
 import {statusConfig, type Live} from './pages';
 import {getJson, msgOf, sendJson} from './session';
@@ -71,7 +72,7 @@ export function AppointmentsSchedule({live}: {live: Live}) {
         <span className="acts" key={v.id}>
           <button className="pill" onClick={() => setDetails(v)}>تتبّع الزيارة</button>
           {tab === 'visits' && cancellable.includes(v.status) && <button className="pill danger" onClick={() => {
-            setErr('');setReason('');setCancellation({visit:v,key:crypto.randomUUID()});
+            setErr('');setReason('');setCancellation({visit:v,key:createBrowserUuid()});
           }}>إلغاء الموعد</button>}
           {tab === 'visits' && v.canArchive && <button className="pill" onClick={() => {setErr('');setRemoving(v);}}>أرشفة</button>}
         </span>,

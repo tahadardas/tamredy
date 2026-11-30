@@ -22,7 +22,7 @@ export class RequestRecordService {
           accepted_at DESC,id DESC LIMIT 1) a ON true
         LEFT JOIN visits v ON v.assignment_id=a.id
         LEFT JOIN LATERAL (SELECT sum(amount) AS collected_amount,max(created_at) AS last_collected_at
-          FROM cash_collections WHERE visit_id=v.id) cash ON true
+          FROM cash_collections WHERE visit_id=v.id AND status='CONFIRMED') cash ON true
         WHERE r.id=$1`,[request])).rows[0];
       if (!record) missing();
       const assignments = (await client.query(`SELECT a.id,n.id AS nurse_id,u.display_name AS nurse_name,

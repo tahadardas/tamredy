@@ -25,7 +25,7 @@ extension NurseReadinessStateX on NurseReadinessState {
         return 'متاح وجاهز لاستقبال الطلبات';
       case NurseReadinessState.locationStale:
       case NurseReadinessState.locationRequired:
-        return 'يرجى تحديد الموقع الجغرافي';
+        return 'حدّث موقعك لاستقبال الطلبات القريبة';
       case NurseReadinessState.verificationRequired:
         return 'الترخيص بحاجة إلى اعتماد';
       case NurseReadinessState.skillsRequired:
@@ -51,7 +51,7 @@ extension NurseReadinessStateX on NurseReadinessState {
         return 'أنت الآن مؤهل وموقعك مسجل بنجاح. ستصلك الطلبات القريبة فور إنشائها مع إنذار صوتي.';
       case NurseReadinessState.locationStale:
       case NurseReadinessState.locationRequired:
-        return 'يحتاج النظام لتحديد موقعك الجغرافي مرة واحدة على الأقل لحساب مسافة الوصول وتوزيع الحالات القريبة إليك.';
+        return 'فعّل الموقع الدقيق واسمح للتطبيق بتحديث GPS لحساب المسافة إلى الزيارة.';
       case NurseReadinessState.verificationRequired:
         return 'حسابك أو وثيقة مزاولة المهنة بانتظار موافقة الإدارة للتحقق من الأهلية والترخيص.';
       case NurseReadinessState.skillsRequired:
@@ -61,7 +61,7 @@ extension NurseReadinessStateX on NurseReadinessState {
       case NurseReadinessState.financialSetupRequired:
         return 'حسابك معتمد طبيًا، ويحتاج إلى استكمال الإعداد المالي من الإدارة.';
       case NurseReadinessState.settlementBlocked:
-        return 'تم بلوغ سقف المستحقات النقدية غير الموردة. يرجى توريد العهدة النقدية لاستئناف العمل.';
+        return 'راجع الإدارة لمعرفة سبب التقييد المالي واستكمال المعالجة.';
       case NurseReadinessState.busy:
         return 'أنت مرتبط بزيارة نشطة. سيتم استئناف استقبال الطلبات فور إنهاء الزيارة الحالية.';
       case NurseReadinessState.connecting:
@@ -127,6 +127,8 @@ class AvailabilityManager extends ChangeNotifier {
 
   bool _intentAvailable = false;
   NurseReadinessState _state = NurseReadinessState.offline;
+  NurseReadinessState? _serverState;
+  int _availabilityGeneration = 0;
   DateTime? _lastHeartbeat;
   DateTime? _lastLocationUpdate;
   Position? _currentPosition;
@@ -174,6 +176,11 @@ class AvailabilityManager extends ChangeNotifier {
   /// Sets desired availability intent (on/off toggle).
   Future<void> setAvailability(bool available) async {
     final previousIntent=_intentAvailable;
+    final previousServerState = _serverState;
+    final previousRequirements = _unmetRequirements;
+    _availabilityGeneration++;
+    _serverState = null;
+    _unmetRequirements = [];
     _intentAvailable = available;
     if (!available) {
       if (_hasActiveAssignment) {
@@ -189,6 +196,8 @@ class AvailabilityManager extends ChangeNotifier {
           await api.put('/v1/nurse/me/availability', {'availability': 'OFFLINE'});
         } catch (_) {
           _intentAvailable=previousIntent;
+          _serverState = previousServerState;
+          _unmetRequirements = previousRequirements;
           if (_intentAvailable || _hasActiveAssignment) _startLoop();
           _reevaluateState();
           notifyListeners();
@@ -218,7 +227,8 @@ class AvailabilityManager extends ChangeNotifier {
       final code = data is Map ? data['code'] : null;
       _state = switch (code) {
         'FINANCIAL_SETUP_REQUIRED' => NurseReadinessState.financialSetupRequired,
-        'SETTLEMENT_REQUIRED' => NurseReadinessState.settlementBlocked,
+        'SETTLEMENT_REQUIRED' || 'LEGACY_RECONCILIATION_REQUIRED' => NurseReadinessState.settlementBlocked,
+        'NURSE_NOT_VERIFIED' || 'LICENSE_NOT_VERIFIED' => NurseReadinessState.verificationRequired,
         _ => NurseReadinessState.offline,
       };
       notifyListeners();
@@ -234,6 +244,9 @@ class AvailabilityManager extends ChangeNotifier {
   /// Reconcile a server-side pause or offline transition without sending another write.
   void applyServerUnavailable() {
     _intentAvailable = false;
+    _availabilityGeneration++;
+    _serverState = null;
+    _unmetRequirements = [];
     if (_hasActiveAssignment) {
       _reevaluateState();
     } else {
@@ -269,8 +282,9 @@ class AvailabilityManager extends ChangeNotifier {
 
   void _startLoop() {
     _loopTimer?.cancel();
-    // Unified cycle timer runs every 5 seconds to manage heartbeat (20s), location (30s), and fallback polling (10s)
-    _loopTimer = Timer.periodic(const Duration(seconds: 5), (_) => _onCycleTick());
+    _loopTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
+      unawaited(_onCycleTick(checkReadiness: timer.tick % 3 == 0));
+    });
   }
 
   void _stopLoop() {
@@ -278,7 +292,7 @@ class AvailabilityManager extends ChangeNotifier {
     _loopTimer = null;
   }
 
-  Future<void> _onCycleTick() async {
+  Future<void> _onCycleTick({required bool checkReadiness}) async {
     if (!_intentAvailable && !_hasActiveAssignment) return;
 
     final now = DateTime.now();
@@ -293,17 +307,18 @@ class AvailabilityManager extends ChangeNotifier {
       await _sendLocation();
     }
 
-    // 3. Periodic readiness verification
-    if (now.second % 15 == 0) {
+    if (checkReadiness) {
       await _checkServerReadiness();
     }
 
-    // 4. Fallback offer fetch (every 10s if ready)
+    // Reconcile short-lived offers even if their realtime event was missed.
     if (_state == NurseReadinessState.ready) {
       await fetchOffersNow();
     }
 
+    final previous = _state;
     _reevaluateState();
+    if (previous != _state) notifyListeners();
   }
 
   Future<void> _sendHeartbeat() async {
@@ -354,17 +369,22 @@ class AvailabilityManager extends ChangeNotifier {
       try {
         pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.medium,
+            accuracy: LocationAccuracy.high,
             timeLimit: Duration(seconds: 10),
           ),
         );
       } catch (_) {
-        // Fallback to last known position if current GPS fix times out or fails indoors
+        if (!_hasActiveAssignment) {
+          _reevaluateState();
+          notifyListeners();
+          return;
+        }
+        // Preserve tracking continuity for an already assigned visit.
         pos = await Geolocator.getLastKnownPosition();
         usedLastKnownPosition = true;
       }
 
-      if (pos == null) {
+      if (pos == null || pos.isMocked) {
         if (_currentPosition == null && _lastLocationUpdate == null) {
           _state = NurseReadinessState.locationRequired;
           notifyListeners();
@@ -418,53 +438,33 @@ class AvailabilityManager extends ChangeNotifier {
   Future<void> _checkServerReadiness() async {
     if (_readinessBusy || !_intentAvailable) return;
     _readinessBusy = true;
+    final generation = _availabilityGeneration;
     try {
       final r = await api.getMap('/v1/nurse/me/readiness');
+      if (generation != _availabilityGeneration) return;
       final s = '${r['status']}';
       _unmetRequirements = (r['unmetRequirements'] as List? ?? []).map((e) => e.toString()).toList();
-
-      switch (s) {
-        case 'READY':
-          _state = NurseReadinessState.ready;
-          break;
-        case 'BUSY':
-          _state = NurseReadinessState.busy;
-          break;
-        case 'LOCATION_REQUIRED':
-          _state = NurseReadinessState.locationRequired;
-          break;
-        case 'LOCATION_STALE':
-          _state = NurseReadinessState.locationStale;
-          break;
-        case 'VERIFICATION_REQUIRED':
-          _state = NurseReadinessState.verificationRequired;
-          break;
-        case 'SKILLS_REQUIRED':
-          _state = NurseReadinessState.skillsRequired;
-          break;
-        case 'FINANCIAL_SETUP_REQUIRED':
-          _state = NurseReadinessState.financialSetupRequired;
-          break;
-        case 'SETTLEMENT_BLOCKED':
-          _state = NurseReadinessState.settlementBlocked;
-          break;
-        case 'CONNECTION_LOST':
-          _state = NurseReadinessState.connectionLost;
-          break;
-        case 'OFFLINE':
-          if (_intentAvailable) {
-            _state = NurseReadinessState.connecting;
-          } else {
-            _state = NurseReadinessState.offline;
-          }
-          break;
-        default:
-          _reevaluateState();
+      if (s == 'SETTLEMENT_BLOCKED' &&
+          (r['eligibilityReasonCodes'] as List?)?.contains('LEGACY_RECONCILIATION_REQUIRED') == true) {
+        _unmetRequirements = ['تحتاج إلى توثيق مراجعة الحساب المالي القديم لدى الإدارة.'];
       }
+      _serverState = switch (s) {
+        'READY' => NurseReadinessState.ready,
+        'BUSY' => NurseReadinessState.busy,
+        'LOCATION_REQUIRED' || 'LOCATION_INACCURATE' => NurseReadinessState.locationRequired,
+        'LOCATION_STALE' => NurseReadinessState.locationStale,
+        'VERIFICATION_REQUIRED' => NurseReadinessState.verificationRequired,
+        'SKILLS_REQUIRED' => NurseReadinessState.skillsRequired,
+        'FINANCIAL_SETUP_REQUIRED' => NurseReadinessState.financialSetupRequired,
+        'SETTLEMENT_BLOCKED' => NurseReadinessState.settlementBlocked,
+        'CONNECTION_LOST' || 'LIVE_LOCATION_UNAVAILABLE' => NurseReadinessState.connectionLost,
+        'ACCOUNT_CLOSURE_PENDING' => NurseReadinessState.offline,
+        _ => NurseReadinessState.connecting,
+      };
+      _reevaluateState();
       notifyListeners();
     } catch (_) {
-      // Network hiccup
-      if (_consecutiveFailures >= 3) {
+      if (generation == _availabilityGeneration && _consecutiveFailures >= 3) {
         _state = NurseReadinessState.connectionLost;
         notifyListeners();
       }
@@ -484,6 +484,12 @@ class AvailabilityManager extends ChangeNotifier {
       return;
     }
 
+    final serverState = _serverState;
+    if (serverState != null && serverState != NurseReadinessState.ready) {
+      _state = serverState;
+      return;
+    }
+
     if (_currentPosition == null && _lastLocationUpdate == null) {
       _state = NurseReadinessState.locationRequired;
       return;
@@ -499,12 +505,13 @@ class AvailabilityManager extends ChangeNotifier {
     } else if (hbAge >= 120) {
       _state = NurseReadinessState.connectionLost;
     } else {
-      _state = NurseReadinessState.ready;
+      _state = serverState ?? NurseReadinessState.connecting;
     }
   }
 
   @override
   void dispose() {
+    _availabilityGeneration++;
     _stopLoop();
     _locationChannel.dispose();
     super.dispose();

@@ -1,3 +1,5 @@
+import { notifyMarketplaceNurses } from './marketplace-notifications.js';
+import { confirmedVisitLocationsEnabled } from '../requests/visit-location-policy.js';
 import { FeatureCapabilitiesService } from '../capabilities/feature-capabilities.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
@@ -148,7 +150,7 @@ export class BookingModeService {
           ],
         );
 
-        // Emit single canonical outbox event with new version
+        // Confirm publication to the patient and route the notice to eligible nurses.
         await client.query(
           `INSERT INTO outbox_events(event_type, aggregate_id, payload)
            VALUES('marketplace.request.published', $1, $2::jsonb)`,
@@ -168,6 +170,7 @@ export class BookingModeService {
           ],
         );
 
+        await notifyMarketplaceNurses(client,requestId);
         return {
           requestId,
           bookingMode: 'OPEN',
@@ -331,6 +334,11 @@ export class BookingModeService {
     }
     if (request.clinical_approval_status === 'REJECTED') {
       throw new ConflictException({ code: 'CLINICAL_APPROVAL_REJECTED' });
+    }
+    if (confirmedVisitLocationsEnabled()) {
+      const location = (await client.query(`SELECT instant_location_verified_at IS NOT NULL AS verified
+        FROM care_requests WHERE id=$1`,[requestId])).rows[0];
+      if (!location?.verified) throw new ConflictException({code:'VISIT_LOCATION_RECREATE_REQUIRED'});
     }
     const policy = (await client.query("SELECT value FROM app_settings WHERE key='dispatch'")).rows[0]?.value;
     const clinicalPending = request.clinical_approval_status === 'PENDING';

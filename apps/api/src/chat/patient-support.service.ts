@@ -1,0 +1,72 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service.js';
+import { buildNotificationPayload } from '../notifications/notification-routing.js';
+
+@Injectable()
+export class PatientSupportService {
+  constructor(private readonly db: DbService) {}
+
+  async open(patientId: string) {
+    return this.db.transaction(async client => {
+      const account = await client.query(`SELECT id FROM users WHERE id=$1 AND role='PATIENT' AND status='ACTIVE' FOR UPDATE`, [patientId]);
+      if (!account.rowCount) throw new NotFoundException({code:'PATIENT_NOT_FOUND'});
+      const found = await client.query(`SELECT c.id,c.type FROM patient_support_conversations s
+        JOIN conversations c ON c.id=s.conversation_id WHERE s.patient_user_id=$1`, [patientId]);
+      if (found.rowCount) return found.rows[0];
+      const conversation = (await client.query(`INSERT INTO conversations(type) VALUES('SUPPORT') RETURNING id,type`)).rows[0];
+      await client.query('INSERT INTO patient_support_conversations(patient_user_id,conversation_id) VALUES($1,$2)', [patientId, conversation.id]);
+      await client.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'PATIENT')", [conversation.id,patientId]);
+      return conversation;
+    });
+  }
+
+  async inbox(search: string, page: number) {
+    const term = search.trim().slice(0,100);
+    const rows = (await this.db.query(`SELECT s.conversation_id AS id,u.display_name,u.phone_e164,
+        latest.created_at AS last_message_at,latest.sender_user_id=s.patient_user_id AS awaiting_reply
+      FROM patient_support_conversations s JOIN users u ON u.id=s.patient_user_id
+      JOIN LATERAL (SELECT created_at,sender_user_id FROM chat_messages
+        WHERE conversation_id=s.conversation_id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
+      WHERE u.role='PATIENT' AND ($1='' OR strpos(lower(coalesce(u.display_name,'')),lower($1))>0 OR strpos(u.phone_e164,$1)>0)
+      ORDER BY awaiting_reply DESC,last_message_at DESC,s.conversation_id LIMIT 26 OFFSET $2`, [term,(page-1)*25])).rows;
+    return {items:rows.slice(0,25),hasMore:rows.length>25};
+  }
+
+  async messages(actorId: string, id: string, before?: string) {
+    return this.db.transaction(async client => {
+      const exists = await client.query('SELECT 1 FROM patient_support_conversations WHERE conversation_id=$1', [id]);
+      if (!exists.rowCount) throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
+      await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id)
+        VALUES($1,'support.conversation.viewed','conversation',$2)`, [actorId,id]);
+      const rows = (await client.query(`SELECT m.id,m.content,m.created_at,m.sender_user_id=s.patient_user_id AS from_patient
+        FROM chat_messages m JOIN patient_support_conversations s ON s.conversation_id=m.conversation_id
+        WHERE m.conversation_id=$1 AND ($2::uuid IS NULL OR (m.created_at,m.id)<(
+          SELECT b.created_at,b.id FROM chat_messages b WHERE b.id=$2 AND b.conversation_id=$1))
+        ORDER BY m.created_at DESC,m.id DESC LIMIT 51`, [id,before??null])).rows;
+      return {items:rows.slice(0,50).reverse(),nextCursor:rows.length>50 ? rows[49].id : null};
+    });
+  }
+
+  async reply(actorId: string, id: string, input: string, clientId: string) {
+    const content = input.trim();
+    if (!content) throw new BadRequestException({code:'EMPTY_MESSAGE'});
+    return this.db.transaction(async client => {
+      const thread = (await client.query(`SELECT s.patient_user_id FROM patient_support_conversations s
+        JOIN conversations c ON c.id=s.conversation_id AND c.status='ACTIVE'
+        WHERE s.conversation_id=$1 FOR UPDATE OF c`,[id])).rows[0];
+      if (!thread) throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
+      const result = await client.query(`INSERT INTO chat_messages(conversation_id,sender_user_id,client_message_id,content)
+        VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,client_message_id) DO NOTHING RETURNING id`,
+      [id,actorId,`support:${actorId}:${clientId}`,content]);
+      const message = result.rows[0];
+      if (!message) return {replayed:true};
+      await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
+        VALUES($1,'support.message.sent','conversation',$2,jsonb_build_object('messageId',$3::uuid))`,[actorId,id,message.id]);
+      const payload = buildNotificationPayload({eventType:'chat.message',recipientUserId:thread.patient_user_id,
+        recipientRole:'PATIENT',targetApp:'PATIENT_APP',conversationId:id,extra:{messageId:message.id}});
+      await client.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES('chat.message',$1,$2::jsonb)`,
+      [id,JSON.stringify(payload)]);
+      return {id:message.id,replayed:false};
+    });
+  }
+}

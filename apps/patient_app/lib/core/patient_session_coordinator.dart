@@ -28,6 +28,7 @@ class PatientSessionCoordinator extends ChangeNotifier {
   StreamSubscription<NotificationRouteTarget>? _routeSub;
   bool _initialized = false;
   int _sessionGeneration = 0;
+  Future<void>? _capabilitiesLoad;
   bool _signingOut = false;
   SessionInitState _initState = SessionInitState.idle;
   String? _initError;
@@ -41,8 +42,8 @@ class PatientSessionCoordinator extends ChangeNotifier {
 
   void Function(NotificationRouteTarget target)? onRouteTarget;
 
-  PatientSessionCoordinator() {
-    api = TamreedyApi(appType: 'PATIENT_APP');
+  PatientSessionCoordinator({TamreedyApi? apiClient}) {
+    api = apiClient ?? TamreedyApi(appType: 'PATIENT_APP');
     api.authSessionSignal.addListener(_onAuthSessionSignal);
     eventBus = RealtimeEventBus();
     notifications = NotificationCoordinator(
@@ -184,7 +185,6 @@ class PatientSessionCoordinator extends ChangeNotifier {
         Future.wait<void>([
           bookingDraft.loadBeneficiaries().catchError((_) {}),
           bookingDraft.loadSavedPlaces().catchError((_) {}),
-          bookingDraft.loadRegions().catchError((_) {}),
           conversations.loadConversations().catchError((_) {}),
           finance.loadReferral().catchError((_) {}),
           refreshUnreadNotifications().catchError((_) {}),
@@ -211,7 +211,16 @@ class PatientSessionCoordinator extends ChangeNotifier {
     await initAuthenticatedSession();
   }
 
-  Future<void> loadCapabilities() async {
+  Future<void> loadCapabilities() {
+    if (_capabilitiesLoad case final pending?) return pending;
+    late final Future<void> request;
+    request = _readCapabilities().whenComplete(() {
+      if (identical(_capabilitiesLoad, request)) _capabilitiesLoad = null;
+    });
+    return _capabilitiesLoad = request;
+  }
+
+  Future<void> _readCapabilities() async {
     final generation = _sessionGeneration;
     if (kDemoMode) {
       capabilities = const ServerCapabilities(scheduledVisitsEnabled: true);
@@ -221,6 +230,9 @@ class PatientSessionCoordinator extends ChangeNotifier {
     try {
       final raw = await api.getMap('/v1/capabilities');
       if (generation != _sessionGeneration) return;
+      if (raw['ordersAccepting'] is! bool || raw['ordersStatus'] == 'unavailable') {
+        throw StateError('Order acceptance settings are unavailable');
+      }
       capabilities = ServerCapabilities.fromJson(raw);
       bookingDraft.updateCapabilities(capabilities);
       notifyListeners();
@@ -311,6 +323,7 @@ class PatientSessionCoordinator extends ChangeNotifier {
 
   void _clearAccountState() {
     _sessionGeneration++;
+    _capabilitiesLoad = null;
     _initialized = false;
     _initState = SessionInitState.idle;
     _initError = null;
