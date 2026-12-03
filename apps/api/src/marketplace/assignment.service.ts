@@ -51,31 +51,31 @@ export class AssignmentService {
         throw new ForbiddenException({ code: 'FORBIDDEN_NOT_REQUEST_OWNER' });
       }
 
-      // Idempotent replay check before status conflict checks
-      if (cleanKey) {
-        const replayedProp = await client.query(
-          `SELECT mp.id, mp.nurse_id, mp.proposed_arrival_at, ra.id AS assignment_id
-           FROM marketplace_proposals mp
-           JOIN request_assignments ra ON ra.request_id = mp.request_id AND ra.nurse_id = mp.nurse_id
-             AND ra.status IN ('RESERVED', 'ACTIVE')
-           WHERE mp.request_id = $1 AND mp.accepted_idempotency_key = $2`,
-          [requestId, cleanKey],
-        );
-        if (replayedProp.rowCount) {
-          const prev = replayedProp.rows[0];
-          if (prev.id !== proposalId) {
-            throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PROPOSAL' });
-          }
-          return {
-            assigned: true as const,
-            assignmentId: prev.assignment_id,
-            requestId,
-            proposalId: prev.id,
-            nurseId: prev.nurse_id,
-            expectedArrivalAt: prev.proposed_arrival_at,
-            replayed: true,
-          };
+      const prior = (await client.query(
+        `SELECT p.id,p.nurse_id,p.proposed_arrival_at,a.id AS assignment_id,a.status AS assignment_status
+         FROM marketplace_proposals p LEFT JOIN request_assignments a
+           ON a.request_id=p.request_id AND a.nurse_id=p.nurse_id
+           AND a.source_type='MARKETPLACE_PROPOSAL' AND a.source_id=p.id
+         WHERE p.request_id=$1 AND (p.accepted_idempotency_key=$2 OR (p.id=$3 AND p.status='ACCEPTED'))
+         ORDER BY (p.accepted_idempotency_key=$2) DESC NULLS LAST LIMIT 1`,
+        [requestId,cleanKey,proposalId],
+      )).rows[0];
+      if (prior) {
+        if (prior.id !== proposalId) {
+          throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PROPOSAL'});
         }
+        if (!prior.assignment_id) throw new ConflictException({code:'ASSIGNMENT_REPLAY_UNVERIFIABLE'});
+        return {
+          assigned: true as const,
+          activeAssignment: prior.assignment_status==='RESERVED' || prior.assignment_status==='ACTIVE',
+          assignmentId: prior.assignment_id,
+          assignmentStatus: prior.assignment_status,
+          requestId,
+          proposalId: prior.id,
+          nurseId: prior.nurse_id,
+          expectedArrivalAt: prior.proposed_arrival_at,
+          replayed: true,
+        };
       }
 
       if (request.status !== 'OPEN_FOR_PROPOSALS') {
@@ -277,6 +277,8 @@ export class AssignmentService {
 
       return {
         assigned: true,
+        activeAssignment: true,
+        assignmentStatus: 'RESERVED',
         assignmentId: assigned.assignmentId,
         requestId,
         proposalId: proposal.id,

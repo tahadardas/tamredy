@@ -28,7 +28,8 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
       SELECT commission_global_mean() AS mean WHERE EXISTS (SELECT 1 FROM geographic)
     )
     SELECT n.id AS "nurseId", EXISTS(SELECT 1 FROM request_offers o
-        WHERE o.nurse_id=n.id AND o.request_id=req.id) AS "alreadyOffered",
+        WHERE o.nurse_id=n.id AND o.request_id=req.id
+          AND o.search_generation=coalesce(req.search_started_at,'-infinity'::timestamptz)) AS "alreadyOffered",
       CASE WHEN u.status<>'ACTIVE' THEN ARRAY['NURSE_ACCOUNT_INACTIVE']
         WHEN NOT n.verified THEN ARRAY['NURSE_NOT_VERIFIED']
         WHEN n.availability_intent<>'AVAILABLE' OR n.work_status<>'AVAILABLE' THEN ARRAY['NURSE_NOT_AVAILABLE']

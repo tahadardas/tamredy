@@ -371,6 +371,11 @@ class OfferStore extends ChangeNotifier {
 
       final res = await api.post('/v1/nurse/offers/${offer.offerId}/accept', {});
       if (generation != _sessionGen) return false;
+      if (const {'RELEASED', 'CANCELLED'}.contains(res['assignmentStatus'])) {
+        _expireOffer(offer.offerId);
+        unawaited(fetchOpenOffers());
+        return false;
+      }
       final estimate = res['commissionEstimate'];
       if (estimate is Map && estimate['estimatedNurseShare'] is String && estimate['currencyCode'] is String) {
         acceptedEstimate = formatMoney(estimate['estimatedNurseShare'],currency:estimate['currencyCode']);

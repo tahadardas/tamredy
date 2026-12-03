@@ -20,6 +20,8 @@ interface AssignmentRequestSnapshot {
   currency_code: string;
 }
 
+type AssignmentSource = 'INSTANT_OFFER' | 'MARKETPLACE_PROPOSAL' | 'SCHEDULED' | 'ADMIN';
+
 interface AssignInput {
   request: AssignmentRequestSnapshot;
   nurseId: string;
@@ -27,7 +29,7 @@ interface AssignInput {
   locationSnapshot?: LiveLocationSnapshot|null;
   actor: RequestTransitionActor;
   actorUserId: string;
-  source: 'INSTANT_OFFER' | 'MARKETPLACE_PROPOSAL' | 'SCHEDULED' | 'ADMIN';
+  source: AssignmentSource;
   sourceId?: string;
   plannedStart?: Date;
   plannedEnd?: Date;
@@ -52,6 +54,14 @@ export class AssignmentOrchestrator {
   ) {}
 
   async assignLocked(client: PoolClient, input: AssignInput): Promise<AssignmentOutcome> {
+    if (input.source === 'INSTANT_OFFER' || input.source === 'MARKETPLACE_PROPOSAL') {
+      const ownedSource = input.source === 'INSTANT_OFFER'
+        ? "SELECT 1 FROM request_offers WHERE id=$1 AND request_id=$2 AND nurse_id=$3 AND status='OPEN'"
+        : "SELECT 1 FROM marketplace_proposals WHERE id=$1 AND request_id=$2 AND nurse_id=$3 AND status='PENDING'";
+      if (!input.sourceId || !(await client.query(ownedSource,[input.sourceId,input.request.id,input.nurseId])).rowCount) {
+        conflict('ASSIGNMENT_SOURCE_INVALID');
+      }
+    }
     const currencyCode = input.request.currency_code;
     if (!currencyCode) conflict('CURRENCY_CODE_REQUIRED');
     assertCashCurrency(currencyCode);
@@ -100,17 +110,17 @@ export class AssignmentOrchestrator {
       const inserted = (await this.metrics.time('assignment_insert_duration',()=>client.query<{ id: string }>(`
         INSERT INTO request_assignments(
           request_id,nurse_id,status,accepted_at,departure_due_at,
-          planned_start_at,planned_end_at,service_duration_minutes,commission_policy_snapshot
+          planned_start_at,planned_end_at,service_duration_minutes,commission_policy_snapshot,source_type,source_id
         )
         SELECT $1,$2,CASE WHEN $3::boolean THEN 'ACTIVE' ELSE 'RESERVED' END,statement_timestamp(),
           CASE WHEN $3::boolean THEN statement_timestamp()+nullif(coalesce(
             (SELECT (value->>'departureReminderSeconds')::integer FROM app_settings WHERE key='dispatch'),0),0)
             * interval '1 second' END,$4,$5,coalesce($6::integer,
-          (SELECT sum(expected_minutes)::integer FROM care_request_items WHERE request_id=$1)),$7::jsonb
+          (SELECT sum(expected_minutes)::integer FROM care_request_items WHERE request_id=$1)),$7::jsonb,$8,$9
         RETURNING id
       `, [input.request.id,input.nurseId,input.reserveImmediately,
         input.plannedStart?.toISOString() ?? null,input.plannedEnd?.toISOString() ?? null,durationMinutes,
-        JSON.stringify(commissionSnapshot)]))).rows[0];
+        JSON.stringify(commissionSnapshot),input.source,input.sourceId??null]))).rows[0];
       if (!inserted) conflict('ASSIGNMENT_CONFLICT');
       assignmentId=inserted.id;
     } catch (error) {

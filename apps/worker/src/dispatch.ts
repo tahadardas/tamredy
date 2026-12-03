@@ -130,10 +130,11 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     const recipients = eligible.filter(candidate => !candidate.alreadyOffered).map(candidate => candidate.nurseId);
     const candidateOffers = await c.query(`
       WITH inserted AS (
-        INSERT INTO request_offers(request_id, nurse_id, wave_no, expires_at)
-        SELECT $1,id,$2,$3::timestamptz
-        FROM unnest($4::uuid[]) AS candidates(id) WHERE $3::timestamptz>clock_timestamp()
-        ON CONFLICT(request_id, nurse_id) DO NOTHING
+        INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at,search_generation)
+        SELECT r.id,candidates.id,$2,$3::timestamptz,coalesce(r.search_started_at,'-infinity'::timestamptz)
+        FROM care_requests r CROSS JOIN unnest($4::uuid[]) AS candidates(id)
+        WHERE r.id=$1 AND $3::timestamptz>clock_timestamp()
+        ON CONFLICT(request_id,nurse_id,search_generation) DO NOTHING
         RETURNING id, nurse_id, expires_at
       ), emitted AS (
         INSERT INTO outbox_events(event_type, aggregate_id, payload)

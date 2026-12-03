@@ -94,6 +94,8 @@ test('alerts all eligible nurses in each wave and stops widening after assignmen
       FROM users u JOIN device_sessions ds ON ds.user_id=u.id WHERE u.role='NURSE';
   `);
   await installRc2PolicyFixture(db);
+  const assignmentSourceMigration=readFileSync(new URL('../../../infra/db/migrations/110_rc7_assignment_source_identity.sql',import.meta.url),'utf8');
+  await db.exec(assignmentSourceMigration.slice(assignmentSourceMigration.indexOf('ALTER TABLE request_offers ADD COLUMN search_generation')));
   const pool = { connect: async () => ({ query: db.query.bind(db), release() {} }) };
   const offers = async () => (await db.query(`
     SELECT u.phone_e164 AS nurse,o.wave_no AS wave FROM request_offers o

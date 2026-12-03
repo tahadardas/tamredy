@@ -448,7 +448,7 @@ class RequestsStore extends ChangeNotifier {
         idempotencyKey: idemKey,
       );
       final assignmentId = result['assignmentId'];
-      if (result['assigned'] != true || result['requestId'] != requestId ||
+      if (result['assigned'] != true || result['activeAssignment'] == false || result['requestId'] != requestId ||
           result['proposalId'] != proposalId || assignmentId is! String || assignmentId.isEmpty) {
         throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تعذر تأكيد اختيار الممرض لهذا الطلب. راجع العرض ثم أعد المحاولة.');
       }

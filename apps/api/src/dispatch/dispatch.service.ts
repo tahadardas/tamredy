@@ -155,31 +155,27 @@ export class DispatchService {
       await this.metrics.time('nurse_lock_wait',()=>c.query(
         'SELECT id FROM nurses WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
         [companion?[nurseId,companion]:[nurseId]]));
-      const oo=await c.query(`SELECT status, expires_at > clock_timestamp() AS unexpired
-        FROM request_offers WHERE id=$1 FOR UPDATE`,[offerId]);
+      const oo=await c.query(`SELECT o.status, o.expires_at > clock_timestamp() AS unexpired,
+          o.search_generation=coalesce(r.search_started_at,'-infinity'::timestamptz) AS current_search
+        FROM request_offers o JOIN care_requests r ON r.id=o.request_id WHERE o.id=$1 FOR UPDATE OF o`,[offerId]);
       const offer=oo.rows[0];
       if (offer?.status === 'ACCEPTED') {
-        const existing = await c.query(`SELECT id,commission_policy_snapshot FROM request_assignments
-          WHERE request_id=$1 AND nurse_id=$2 ORDER BY accepted_at DESC LIMIT 1`,[requestId,nurseId]);
-        if (existing.rowCount) {
-          const replayHold=await c.query(`SELECT 1 FROM financial_reservations f
-            JOIN request_assignments a ON a.id=$1
-            WHERE f.nurse_id=a.nurse_id AND f.reference_id=a.request_id::text
-              AND (f.assignment_id=a.id OR (f.assignment_id IS NULL AND
-                (SELECT count(*) FROM request_assignments h WHERE h.request_id=a.request_id AND h.nurse_id=a.nurse_id)=1))`,
-          [existing.rows[0].id]);
-          if (!replayHold.rowCount) conflict('FINANCIAL_RESERVATION_REQUIRED');
-          const snapshot = existing.rows[0].commission_policy_snapshot;
-          const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
-            currencyCode:snapshot.currencyCode,estimatedCommission:snapshot.reservationAmount,
-            estimatedNurseShare:snapshot.estimatedNurseShare,baseCommissionBps:snapshot.baseCommissionBps,
-            appliedCommissionBps:snapshot.appliedCommissionBps,commissionPolicyVersion:snapshot.tierPolicyVersion,
-          };
-          return {assignmentId:existing.rows[0].id,requestId,status:request.status,replayed:true,commissionEstimate};
-        }
+        const assignment = (await c.query(`SELECT id,status,commission_policy_snapshot FROM request_assignments
+          WHERE request_id=$1 AND nurse_id=$2 AND source_type='INSTANT_OFFER' AND source_id=$3`,
+        [requestId,nurseId,offerId])).rows[0];
+        if (!assignment) conflict('ASSIGNMENT_REPLAY_UNVERIFIABLE');
+        const snapshot = assignment.commission_policy_snapshot;
+        const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
+          currencyCode:snapshot.currencyCode,estimatedCommission:snapshot.reservationAmount,
+          estimatedNurseShare:snapshot.estimatedNurseShare,baseCommissionBps:snapshot.baseCommissionBps,
+          appliedCommissionBps:snapshot.appliedCommissionBps,commissionPolicyVersion:snapshot.tierPolicyVersion,
+        };
+        return {assignmentId:assignment.id,requestId,
+          status:assignment.status==='ACTIVE' ? request.status : assignment.status,
+          assignmentStatus:assignment.status,replayed:true,commissionEstimate};
       }
       if(request?.status !== 'OFFERING') conflict('REQUEST_ALREADY_ASSIGNED_OR_CLOSED');
-      if(!offer || offer.status!=='OPEN' || !offer.unexpired) gone();
+      if(!offer || offer.status!=='OPEN' || !offer.unexpired || !offer.current_search) gone();
       if (locationUnavailable) throw new ServiceUnavailableException({code:'LIVE_LOCATION_UNAVAILABLE'});
       // BUG-018: pass expected instant visit window [now, now + expectedMinutes] so
       // NurseEligibilityEngine + Exclusion Constraints enforce schedule conflicts uniformly.
@@ -215,7 +211,7 @@ export class DispatchService {
           extra:{nurseId},
         })),
       ]));
-      return {assignmentId,requestId,status:'ASSIGNED',replayed:false,commissionEstimate:assigned.commissionEstimate};
+      return {assignmentId,requestId,status:'ASSIGNED',assignmentStatus:'ACTIVE',replayed:false,commissionEstimate:assigned.commissionEstimate};
     }));
   }
 

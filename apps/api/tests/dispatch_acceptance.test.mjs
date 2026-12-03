@@ -82,6 +82,7 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
       SELECT r.id,n.id,1,now()-interval '1 second' FROM care_requests r CROSS JOIN nurses n;
   `);
   await installRc2PolicyFixture(pg);
+  await pg.exec(read('110_rc7_assignment_source_identity'));
   const query = pg.query.bind(pg);
   let inTransaction = false;
   const db = {
@@ -159,6 +160,16 @@ test('acceptance, fixed ETA and cancellation maintain a single replayable result
   assert.equal(events.filter(e => e.payload?.recipientRole === 'PATIENT').length, 1);
   assert.doesNotMatch(JSON.stringify(events),/HEALTH_CIRCUMSTANCE_CHANGED|تفاصيل اختبار خاصة/);
   assert.equal((await query("SELECT status FROM request_assignments")).rows[0].status,'RELEASED');
+  const unrelated = (await query(`INSERT INTO request_assignments(request_id,nurse_id,status)
+    SELECT request_id,nurse_id,'RELEASED' FROM request_assignments WHERE id=$1 RETURNING id`,[first.assignmentId])).rows[0];
+  const replayAfterRelease = await dispatch.accept(nurse,offer);
+  assert.notEqual(replayAfterRelease.assignmentId,unrelated.id);
+  assert.equal(replayAfterRelease.assignmentId,first.assignmentId);
+  assert.equal(replayAfterRelease.assignmentStatus,'RELEASED');
+  assert.equal(replayAfterRelease.status,'RELEASED');
+  await query("UPDATE request_assignments SET source_id=NULL,source_type=NULL WHERE id=$1",[first.assignmentId]);
+  await assert.rejects(dispatch.accept(nurse,offer),error=>error.getResponse().code==='ASSIGNMENT_REPLAY_UNVERIFIABLE');
+  await query("DELETE FROM request_assignments WHERE id=$1",[unrelated.id]);
   const commitment = new CommitmentService(db);
   assert.equal((await commitment.ownHistory(patient)).countedCancellations,1);
   await assert.rejects(commitment.forActiveOffer(nurse,offer),error => error.getStatus() === 404);

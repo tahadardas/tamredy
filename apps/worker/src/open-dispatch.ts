@@ -46,11 +46,11 @@ export async function runOpenSearch(client: pg.PoolClient, requestId: string): P
     .map(candidate => candidate.nurseId);
   const offers = await client.query(`
     WITH inserted AS (
-      INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at)
-      SELECT r.id,candidate.id,1,r.search_expires_at
+      INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at,search_generation)
+      SELECT r.id,candidate.id,1,r.search_expires_at,coalesce(r.search_started_at,'-infinity'::timestamptz)
       FROM care_requests r CROSS JOIN unnest($2::uuid[]) AS candidate(id)
       WHERE r.id=$1 AND r.status='OFFERING' AND r.search_expires_at>statement_timestamp()
-      ON CONFLICT(request_id,nurse_id) DO NOTHING
+      ON CONFLICT(request_id,nurse_id,search_generation) DO NOTHING
       RETURNING id,nurse_id,expires_at
     )
     INSERT INTO outbox_events(event_type,aggregate_id,payload)
