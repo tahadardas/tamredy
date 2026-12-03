@@ -14,6 +14,7 @@ import { ReferenceCacheService } from '../cache/reference-cache.service.js';
 import { LiveLocationService } from '../live-location/live-location.service.js';
 import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
+import { ConversationAuthorizationService } from '../chat/conversation-authorization.service.js';
 
 @WebSocketGateway({namespace:'/live', cors:{origin:(process.env.ALLOWED_ORIGINS??'http://localhost:5173').split(',')}})
 @Injectable()
@@ -30,6 +31,7 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
     @Optional() private readonly rateLimit?: RateLimitPolicyService,
     @Optional() private readonly identity:RequestIdentityService=new RequestIdentityService(db),
     @Optional() private readonly sessionAuthorization:SocketSessionAuthorizationService=new SocketSessionAuthorizationService(identity),
+    @Optional() private readonly conversationAuthorization:ConversationAuthorizationService=new ConversationAuthorizationService(db),
   ){}
   onModuleInit() {
     if(!process.env.REDIS_URL || process.env.REALTIME_ENABLED === 'false')return;
@@ -205,6 +207,11 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
     for (const socket of eligible) if (socket.connected) socket.emit(type,payload);
   }
   private async canAccessEntity(userId: string, type: string, payload: PrivateEventEnvelope): Promise<boolean> {
+    if (type==='chat.message' || type==='chat.read') {
+      return typeof payload.conversationId==='string' && typeof payload.messageId==='string'
+        && this.conversationAuthorization.canDeliver(userId,payload.conversationId,
+          typeof payload.assignmentId==='string'?payload.assignmentId:null);
+    }
     if (type==='tracking.updated') {
       const tracking=await this.db.query(`SELECT 1 FROM care_requests r
         JOIN request_assignments a ON a.request_id=r.id AND a.status='ACTIVE'
@@ -223,8 +230,8 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
       return !!call.rowCount;
     }
     if (typeof payload.conversationId === 'string') {
-      const member = await this.db.query('SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[payload.conversationId,userId]);
-      return !!member.rowCount;
+      return this.conversationAuthorization.canDeliver(userId,payload.conversationId,
+        typeof payload.assignmentId==='string'?payload.assignmentId:null);
     }
     if (typeof payload.requestId !== 'string') return true;
     // Published marketplace notices only identify a browsable request; protected

@@ -1,10 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
-import { buildNotificationPayload } from '../notifications/notification-routing.js';
+import { enqueueChatEvent, insertChatMessage } from './chat-message.persistence.js';
+import { ConversationAuthorizationService } from './conversation-authorization.service.js';
 
 @Injectable()
 export class PatientSupportService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly authorization: ConversationAuthorizationService=new ConversationAuthorizationService(db),
+  ) {}
 
   async open(userId: string) {
     return this.db.transaction(async client => {
@@ -41,6 +45,10 @@ export class PatientSupportService {
     return this.db.transaction(async client => {
       const exists = await client.query('SELECT 1 FROM support_conversation_owners WHERE conversation_id=$1', [id]);
       if (!exists.rowCount) throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
+      const access=await this.authorization.assertAllowed(actorId,id,'READ',client,true);
+      if (access.type!=='SUPPORT' || access.account_role!=='ADMIN') {
+        throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
+      }
       await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id)
         VALUES($1,'support.conversation.viewed','conversation',$2)`, [actorId,id]);
       const rows = (await client.query(`SELECT m.id,m.content,m.created_at,m.sender_user_id=s.user_id AS from_user,
@@ -61,18 +69,18 @@ export class PatientSupportService {
         JOIN conversations c ON c.id=s.conversation_id AND c.status='ACTIVE'
         WHERE s.conversation_id=$1 FOR UPDATE OF c`,[id])).rows[0];
       if (!thread) throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
-      const result = await client.query(`INSERT INTO chat_messages(conversation_id,sender_user_id,client_message_id,content)
-        VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,client_message_id) DO NOTHING RETURNING id`,
-      [id,actorId,`support:${actorId}:${clientId}`,content]);
-      const message = result.rows[0];
-      if (!message) return {replayed:true};
+      const access=await this.authorization.assertAllowed(actorId,id,'SEND',client,true);
+      if (access.type!=='SUPPORT' || access.account_role!=='ADMIN') {
+        throw new NotFoundException({code:'SUPPORT_CONVERSATION_NOT_FOUND'});
+      }
+      const {message,replayed}=await insertChatMessage(client,{
+        conversationId:id,senderUserId:actorId,clientMessageId:`support:${actorId}:${clientId}`,content,
+      });
+      if (replayed) return {id:message.id,replayed};
       await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
         VALUES($1,'support.message.sent','conversation',$2,jsonb_build_object('messageId',$3::uuid))`,[actorId,id,message.id]);
-      const payload = buildNotificationPayload({eventType:'chat.message',recipientUserId:thread.user_id,
-        recipientRole:thread.owner_role,targetApp:thread.owner_role==='NURSE'?'NURSE_APP':'PATIENT_APP',
-        conversationId:id,extra:{messageId:message.id}});
-      await client.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES('chat.message',$1,$2::jsonb)`,
-      [id,JSON.stringify(payload)]);
+      await enqueueChatEvent(client,{eventType:'chat.message',recipientUserId:thread.user_id,
+        recipientRole:thread.owner_role,conversationId:id,messageId:message.id});
       return {id:message.id,replayed:false};
     });
   }

@@ -148,10 +148,7 @@ export function pushCopy(
     case 'call.missed':
       return { title: 'مكالمة فائتة', body: 'لديك مكالمة فائتة مرتبطة بالزيارة النشطة.' };
     case 'chat.message': {
-      const snippet = typeof payload.snippet === 'string' && payload.snippet.trim()
-        ? payload.snippet.trim()
-        : 'لديك رسالة جديدة بخصوص الزيارة.';
-      return { title: 'وصلتك رسالة جديدة', body: snippet };
+      return { title: 'وصلتك رسالة جديدة', body: 'افتح التطبيق لقراءة الرسالة.' };
     }
     case 'safety.checkin_due':
     case 'safety.checkin_reminder':

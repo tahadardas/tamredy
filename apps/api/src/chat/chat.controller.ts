@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
-import { IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { AuthGuard, AuthRequest } from '../auth/auth.guard.js';
 import { ChatService } from './chat.service.js';
 import { PatientSupportService } from './patient-support.service.js';
@@ -24,11 +24,22 @@ class SendMessageDto {
   attachmentUrl?: string;
 
   @IsOptional()
+  @IsObject()
   attachmentMeta?: Record<string, unknown>;
 
   @IsOptional()
   @IsUUID()
   replyToMessageId?: string;
+}
+
+class RequestChatMessageDto extends SendMessageDto {
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  conversationId?: string;
 }
 
 class MarkReadDto {
@@ -69,6 +80,7 @@ export class ChatController {
   }
 
   @Get('conversations')
+  @Header('Cache-Control','private, no-store')
   async list(@Request() r: AuthRequest) {
     return this.chat.listUserConversations(r.user!.id);
   }
@@ -76,26 +88,28 @@ export class ChatController {
   @Post('conversations/visit/:requestId')
   async openVisitConversation(
     @Request() r: AuthRequest,
-    @Param('requestId') requestId: string,
+    @Param('requestId',ParseUUIDPipe) requestId: string,
   ) {
     return this.visitOrSupport(r,requestId);
   }
 
   @Get('conversations/:id/messages')
+  @Header('Cache-Control','private, no-store')
   async messages(
     @Request() r: AuthRequest,
-    @Param('id') conversationId: string,
+    @Param('id',ParseUUIDPipe) conversationId: string,
     @Query('limit') limit?: string,
-    @Query('before') before?: string,
+    @Query('before',new ParseUUIDPipe({optional:true})) before?: string,
   ) {
     const numLimit = limit ? parseInt(limit, 10) : 50;
     return this.chat.getMessages(r.user!.id, conversationId, numLimit, before);
   }
 
   @Get('chat/requests/:requestId/messages')
+  @Header('Cache-Control','private, no-store')
   async requestMessages(
     @Request() r: AuthRequest,
-    @Param('requestId') requestId: string,
+    @Param('requestId',ParseUUIDPipe) requestId: string,
   ) {
     const conv = await this.visitOrSupport(r,requestId);
     return this.chat.getMessages(r.user!.id, conv.id, 50);
@@ -105,13 +119,14 @@ export class ChatController {
   @HttpCode(201)
   async postChatMessage(
     @Request() r: AuthRequest,
-    @Body() body: any,
+    @Body() body: RequestChatMessageDto,
   ) {
     let convId = body.conversationId;
     if (!convId && body.requestId) {
       const conv = await this.visitOrSupport(r,body.requestId);
       convId = conv.id;
     }
+    if (!convId) throw new BadRequestException({code:'CHAT_CONVERSATION_REQUIRED'});
     return this.chat.sendMessage(r.user!.id, convId, body);
   }
 
@@ -119,7 +134,7 @@ export class ChatController {
   @HttpCode(201)
   async sendMessage(
     @Request() r: AuthRequest,
-    @Param('id') conversationId: string,
+    @Param('id',ParseUUIDPipe) conversationId: string,
     @Body() body: SendMessageDto,
   ) {
     return this.chat.sendMessage(r.user!.id, conversationId, body);
@@ -129,7 +144,7 @@ export class ChatController {
   @HttpCode(200)
   async markRead(
     @Request() r: AuthRequest,
-    @Param('id') conversationId: string,
+    @Param('id',ParseUUIDPipe) conversationId: string,
     @Body() body: MarkReadDto,
   ) {
     return this.chat.markRead(r.user!.id, conversationId, body.messageId);
@@ -139,10 +154,10 @@ export class ChatController {
   @HttpCode(201)
   async uploadAttachment(
     @Request() r: AuthRequest,
-    @Param('id') conversationId: string,
+    @Param('id',ParseUUIDPipe) conversationId: string,
     @Body() body: AttachmentMetadataDto,
   ) {
-    await this.chat.assertMembership(r.user!.id, conversationId);
+    await this.chat.assertMembership(r.user!.id, conversationId,'UPLOAD');
 
     // Validate size (max 10MB)
     if (body.sizeBytes > 10 * 1024 * 1024) {
