@@ -1,16 +1,57 @@
 name: Production release gate
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [feature/tamreedy-rc6-performance-engine]
+    tags: ['tamreedy-v3.1.0-rc.7', 'v3.1.0-rc.7']
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 concurrency:
   group: production-release-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.scope.outputs.enabled }}
+      source: ${{ steps.scope.outputs.source }}
+    steps:
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          branch=feature/tamreedy-rc7-final-software-acceptance
+          source="$EVENT_SHA"
+          enabled=false
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ "$PR_HEAD_REF" == "$branch" && "$PR_HEAD_REPO" == "$REPO" ]]; then
+              source="$PR_HEAD_SHA"
+              enabled=true
+            fi
+          elif [[ "$EVENT_REF" == "refs/heads/$branch" || "$EVENT_REF" == refs/tags/tamreedy-v3.1.0-rc.7 || "$EVENT_REF" == refs/tags/v3.1.0-rc.7 ]]; then
+            enabled=true
+          elif [[ "$EVENT" == workflow_dispatch ]]; then
+            echo 'Select the RC7 acceptance branch or its candidate tag.'
+            exit 1
+          fi
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
   backend:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc6-gate]')
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -29,12 +70,16 @@ jobs:
         ports: ['6379:6379']
         options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
+      TEST_RC7_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc7
       TEST_REDIS_URL: redis://127.0.0.1:6379/15
       NODE_ENV: test
       TEST_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_rc2
       TEST_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc2
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
@@ -51,43 +96,46 @@ jobs:
         run: |
           node infra/db/migrate.mjs
           psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc2'
+          psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc7'
       - name: Full API, Redis and PostgreSQL fresh/upgrade regression
         run: |
           set -o pipefail
-          pnpm exec node --test --test-concurrency=2 apps/api/tests/*.test.mjs | tee backend-results.txt
+          printf 'Source %s\n' "$(git rev-parse HEAD)" > backend-results.txt
+          pnpm exec node --test --test-reporter=spec --test-concurrency=2 apps/api/tests/*.test.mjs | tee -a backend-results.txt
           if grep -E '^ℹ skipped [1-9]' backend-results.txt; then exit 1; fi
       - name: 100 concurrent acceptors and cancel/accept consistency
-        run: pnpm exec node --test apps/api/tests/concurrency.integration.mjs
+        run: pnpm exec node --test apps/api/tests/concurrency.integration.mjs | tee -a backend-results.txt
       - name: Full worker regression
-        run: pnpm exec node --test --test-concurrency=2 apps/worker/tests/*.test.mjs
-      - name: Cross-application event routing and 500 authenticated Socket.IO sessions
+        run: pnpm exec node --test --test-concurrency=2 apps/worker/tests/*.test.mjs | tee -a backend-results.txt
+      - name: Restore a fresh isolated database backup
         env:
-          RUN_RC2_SOCKET_LOAD: 'true'
-        run: pnpm exec node --test apps/api/tests/rc2-socket-load.integration.mjs
-      - name: Enforce mixed runtime performance on isolated services
-        env:
-          DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_perf_rc6
-          PGPASSWORD: isolated_ci_only
-          RC6_LOAD_REDIS_URL: redis://127.0.0.1:6379/14
-          RC6_SOURCE: ${{ github.sha }}
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_perf_rc6'
-          node infra/db/migrate.mjs
-          node apps/api/scripts/rc6-mixed-load.mjs
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" pg_dump -U rc2_test -Fc tamreedy_test_rc2 > "$RUNNER_TEMP/fixture.dump"
+          docker exec "$PG_CONTAINER" createdb -U rc2_test tamreedy_test_restore_rc7
+          docker exec -i "$PG_CONTAINER" pg_restore -U rc2_test --exit-on-error \
+            -d tamreedy_test_restore_rc7 < "$RUNNER_TEMP/fixture.dump"
+          restored="$(docker exec "$PG_CONTAINER" psql -U rc2_test -d tamreedy_test_restore_rc7 \
+            -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM financial_unbalanced_transactions')"
+          test "$restored" = 0
+          printf 'PostgreSQL backup and isolated restore: PASS\n' >> backend-results.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tamreedy-rc6-backend-evidence
-          path: |
-            backend-results.txt
-            docs/rc2-evidence/socket-load-500.json
-            deploy/rc6-validation/load-rc6.json
+          name: rc7-backend-${{ github.run_attempt }}
+          path: backend-results.txt
+          if-no-files-found: error
   flutter:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc6-gate]')
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
       - name: Install exact Flutter SDK used for local verification
         run: |
           git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -95,15 +143,29 @@ jobs:
       - run: flutter config --no-analytics
       - name: Core, patient and nurse analysis and tests
         run: |
+          set -euo pipefail
+          report="$GITHUB_WORKSPACE/flutter-results.txt"
+          printf 'Source %s\n' "$(git rev-parse HEAD)" > "$report"
           for package in packages/flutter_core apps/patient_app apps/nurse_app; do
-            (cd "$package" && flutter pub get && flutter analyze --no-pub && flutter test --no-pub)
+            (cd "$package" && flutter pub get && flutter analyze --no-pub && flutter test --no-pub) 2>&1 | tee -a "$report"
           done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-flutter-${{ github.run_attempt }}
+          path: flutter-results.txt
+          if-no-files-found: error
   release-package:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc6-gate]')
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
+          fetch-depth: 0
       - name: Check release scripts and synthetic validation cases
         run: |
           for script in infra/docker/build-sequential.sh infra/docker/release/*.sh; do
@@ -114,24 +176,24 @@ jobs:
         env:
           POSTGRES_PASSWORD: synthetic-postgres
           REDIS_PASSWORD: synthetic-redis
-          JWT_SECRET: synthetic-rc6-fixture-not-a-credential
+          JWT_SECRET: synthetic-rc7-fixture-not-a-credential
           DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
           ALLOWED_ORIGINS: https://test.invalid
           TURN_REALM: turn.test.invalid
           TURN_EXTERNAL_IP: 192.0.2.1
           TURN_SHARED_SECRET: synthetic-turn
-          TURN_TLS_DIR: /tmp/rc6-synthetic-turn
+          TURN_TLS_DIR: /tmp/rc7-synthetic-turn
           TURN_URLS: turns:turn.test.invalid:5349
-          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc6-synthetic-fcm.json
+          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc7-synthetic-fcm.json
           LIVE_LOCATION_REDIS_ENABLED: 'true'
           LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
           OPEN_MARKETPLACE_ENABLED: 'true'
           OPEN_DISPATCH_ENABLED: 'true'
           PUSH_ENABLED: 'true'
           VOICE_ENABLED: 'false'
-          TAMREEDY_API_IMAGE: tamreedy-api:rc6-000000000000
-          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc6-000000000000
-          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc6-000000000000
+          TAMREEDY_API_IMAGE: tamreedy-api:rc7-000000000000
+          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc7-000000000000
+          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc7-000000000000
         run: |
           printf '%s\n' '{"project_id":"fixture","client_email":"fixture@test.invalid","private_key":"synthetic"}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           compose=(docker compose -p tamreedy -f infra/docker/docker-compose.prod.yml -f infra/docker/release/images.override.yml)
@@ -142,9 +204,9 @@ jobs:
           fi
       - name: Build and verify source archives from this commit
         run: |
-          out="$RUNNER_TEMP/rc6-transfer"
-          extracted="$RUNNER_TEMP/rc6-extracted"
-          python3 scripts/package-rc3-source.py "$PWD" "$out" "$GITHUB_SHA" source-build
+          out="$RUNNER_TEMP/rc7-transfer"
+          extracted="$RUNNER_TEMP/rc7-extracted"
+          python3 scripts/package-rc3-source.py "$PWD" "$out" "${{ needs.candidate.outputs.source }}" source-build
           mkdir "$extracted"
           cd "$out"
           cp SERVER_BUNDLE_EVIDENCE.json RELEASE_MANIFEST.json
@@ -153,29 +215,30 @@ jobs:
           python3 "$extracted/infra/docker/release/release-checks.py" bundle "$out/RELEASE_MANIFEST.json" "$extracted" "$out"
       - uses: actions/upload-artifact@v4
         with:
-          name: tamreedy-rc6-server-source
+          name: rc7-release-package-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/rc6-transfer/tamreedy-server.tar.gz
-            ${{ runner.temp }}/rc6-transfer/tamreedy-server.zip
-            ${{ runner.temp }}/rc6-transfer/RELEASE_MANIFEST.json
-            ${{ runner.temp }}/rc6-transfer/SHA256SUMS.txt
+            ${{ runner.temp }}/rc7-transfer/tamreedy-server.tar.gz
+            ${{ runner.temp }}/rc7-transfer/tamreedy-server.zip
+            ${{ runner.temp }}/rc7-transfer/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc7-transfer/SHA256SUMS.txt
           if-no-files-found: error
   docker-smoke:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rc6-gate]')
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       POSTGRES_PASSWORD: isolated-postgres
       REDIS_PASSWORD: isolated-redis
-      JWT_SECRET: synthetic-rc6-docker-fixture-only
+      JWT_SECRET: synthetic-rc7-docker-fixture-only
       DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
       ALLOWED_ORIGINS: https://test.invalid
       TURN_REALM: turn.test.invalid
       TURN_EXTERNAL_IP: 192.0.2.1
       TURN_SHARED_SECRET: synthetic-turn
-      TURN_TLS_DIR: /tmp/rc6-docker-turn
+      TURN_TLS_DIR: /tmp/rc7-docker-turn
       TURN_URLS: turns:turn.test.invalid:5349
-      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc6-docker-fcm.json
+      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc7-docker-fcm.json
       LIVE_LOCATION_REDIS_ENABLED: 'true'
       LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
       SCHEDULED_VISITS_ENABLED: 'true'
@@ -186,13 +249,16 @@ jobs:
       VOICE_ENABLED: 'false'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
       - name: Build and start release containers on isolated Linux
         run: |
           set -euo pipefail
           mkdir -p "$TURN_TLS_DIR"
           printf '%s\n' '{}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           source_commit=$(git rev-parse HEAD)
-          tag="rc6-${source_commit:0:12}"
+          tag="rc7-${source_commit:0:12}"
           export "TAMREEDY_API_IMAGE=tamreedy-api:$tag"
           export "TAMREEDY_WORKER_IMAGE=tamreedy-worker:$tag"
           export "TAMREEDY_ADMIN_IMAGE=tamreedy-admin:$tag"
@@ -208,10 +274,142 @@ jobs:
           curl -fsS --retry 10 --retry-all-errors http://127.0.0.1:8080/ > /dev/null
           "${compose[@]}" exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping' | grep -qx PONG
           "${compose[@]}" ps
-          printf 'Source %s\n' "$source_commit" > "$RUNNER_TEMP/rc6-docker.txt"
+          printf 'Source %s\n' "$source_commit" > "$RUNNER_TEMP/docker-smoke.txt"
           docker image inspect --format '{{.RepoTags}} {{.Id}} {{.Os}}/{{.Architecture}}' \
-            "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/rc6-docker.txt"
+            "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/docker-smoke.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: tamreedy-rc6-docker-smoke-evidence
-          path: ${{ runner.temp }}/rc6-docker.txt
+          name: rc7-docker-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/docker-smoke.txt
+          if-no-files-found: error
+  performance:
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgis/postgis:18-3.7
+        env:
+          POSTGRES_USER: rc7_test
+          POSTGRES_PASSWORD: isolated_ci_only
+          POSTGRES_DB: tamreedy_test_perf_rc7
+        ports: ['5432:5432']
+        options: >-
+          --cpus=2 --memory=1g
+          --health-cmd "pg_isready -U rc7_test -d tamreedy_test_perf_rc7"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --cpus=1 --memory=256m --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://rc7_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_perf_rc7
+      RC7_LOAD_REDIS_URL: redis://127.0.0.1:6379/14
+      RC7_SOURCE: ${{ needs.candidate.outputs.source }}
+      RC7_RESOURCE_PROFILE: PostgreSQL 2 CPUs and 1024 MiB; Redis 1 CPU and 256 MiB; API/workers share runner CPU and memory
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - run: npm install --global pnpm@10.14.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tamreedy/api build && pnpm --filter @tamreedy/worker build
+      - run: node infra/db/migrate.mjs
+      - name: Actual HTTP, Redis, PostGIS, workers, outbox and 500 authenticated Socket.IO clients
+        run: node apps/api/scripts/rc7-mixed-load.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-performance-${{ github.run_attempt }}
+          path: |
+            deploy/rc7-validation/load-rc7.json
+            deploy/rc7-validation/socket-load-500.json
+          if-no-files-found: error
+  security-regression:
+    needs: candidate
+    if: needs.candidate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - run: npm install --global pnpm@10.14.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tamreedy/api build && pnpm --filter @tamreedy/worker build
+      - name: Verify the changed security-sensitive contracts with synthetic regression data
+        run: |
+          set -euo pipefail
+          mapfile -d '' rc7 < <(find apps/api/tests -maxdepth 1 -name 'rc7-*.test.mjs' ! -name '*.pg.test.mjs' -print0)
+          test "${#rc7[@]}" -gt 0
+          status=PASS
+          if ! node --test --test-reporter=spec --test-concurrency=2 \
+            apps/api/tests/auth.test.mjs apps/api/tests/device-session.test.mjs \
+            apps/api/tests/rc2-private-events.test.mjs apps/api/tests/rc3-voice-outbox.test.mjs \
+            apps/api/tests/patient_support_record.test.mjs apps/api/tests/admin-stalled-request-closure.test.mjs \
+            apps/worker/tests/push.test.mjs "${rc7[@]}" | tee security-regression.txt; then
+            status=FAILED
+          fi
+          if grep -E '^ℹ skipped [1-9]' security-regression.txt; then status=FAILED; fi
+          python3 - "$(git rev-parse HEAD)" "$status" <<'PY2'
+          import json, sys
+          from pathlib import Path
+          Path('security-results.json').write_text(json.dumps({
+              'sourceCommit': sys.argv[1], 'status': sys.argv[2],
+              'scope': 'Synthetic authorization, session isolation, messaging, outbox and administrative regressions',
+          }) + '\n', encoding='utf-8')
+          PY2
+          test "$status" = PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-security-regression-${{ github.run_attempt }}
+          path: |
+            security-results.json
+            security-regression.txt
+          if-no-files-found: error
+  software-acceptance:
+    needs: [candidate, backend, flutter, docker-smoke, performance, release-package, security-regression]
+    if: always() && needs.candidate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: rc7-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc7-job-evidence
+      - name: Fail closed unless every required job and exact-source artifact pass
+        env:
+          TESTED_SOURCE: ${{ needs.candidate.outputs.source }}
+          JOB_RESULTS: ${{ toJson(needs) }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SOURCE"
+          python3 scripts/record-rc7-acceptance.py "$RUNNER_TEMP/rc7-job-evidence" "$RUNNER_TEMP/rc7-acceptance" \
+            "$TESTED_SOURCE" "$JOB_RESULTS" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          python3 infra/docker/release/release-checks.py acceptance "$RUNNER_TEMP/rc7-acceptance/RELEASE_MANIFEST.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-acceptance-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rc7-acceptance/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc7-acceptance/SHA256SUMS.txt
+          if-no-files-found: error

@@ -78,3 +78,16 @@ TEST_DATABASE_URL=postgres://... AUDIT_USER_ID=<uuid> node apps/api/scripts/audi
 ```
 
 لم يتم تشغيل PostgreSQL أو Redis أو NestJS أو Flutter في بيئة إنشاء هذه النسخة، لذا نتائج الاختبارات المتوفرة تشمل منطقًا ثابتًا وتحليل الشيفرة ولا تشمل إثبات أداء إنتاجي أو نتائج `EXPLAIN` فعلية.
+
+## اعتماد RC7
+
+تعمل بوابة `Production release gate` عند طلب تشغيل يدوي على فرع
+`feature/tamreedy-rc7-final-software-acceptance`، أو عند تحديث طلب دمج من ذلك الفرع
+داخل المستودع، أو عند دفع وسم المرشح `tamreedy-v3.1.0-rc.7` أو `v3.1.0-rc.7`.
+تختبر المهام SHA رأس المرشح المثبّت عند بدء التشغيل. استخدم إعادة تشغيل جميع الوظائف
+حتى تُجمع الأدلة من محاولة واحدة.
+
+ملفّا `RELEASE_MANIFEST.json` و`SHA256SUMS.txt` المعتمدان من مرفق
+`rc7-acceptance-<attempt>`. حزم المصدر من `rc7-release-package-<attempt>` من
+تشغيل GitHub نفسه. يحتوي مرفق `rc7-performance-<attempt>` على زمن وصول العروض
+إلى اتصالات Socket.IO الموثقة، ونتيجة مزود الاختبار المعزول.
