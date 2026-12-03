@@ -163,6 +163,11 @@ export class AdminFeesController {
         const owed=raw.startsWith('-')?-toMinor(raw.slice(1)):toMinor(raw);
         const payable=d.direction==='FROM_NURSE'?owed:-owed;
         if (toMinor(d.amount)>payable) conflict('SETTLEMENT_EXCEEDS_OUTSTANDING_AMOUNT');
+        if (toMinor(d.amount)===payable && (await c.query(`SELECT 1 FROM billing_exceptions e
+          JOIN request_assignments a ON a.id=e.assignment_id
+          WHERE a.nurse_id=$1 AND e.currency_code=$2 AND e.status='OPEN' LIMIT 1`,[nurseId,d.currencyCode])).rowCount) {
+          conflict('BILLING_REVIEW_REQUIRED');
+        }
       }
       const transaction = await this.ledger.postTransaction(c, {
         transactionType:d.direction==='FROM_NURSE'?'NURSE_SETTLEMENT_FROM_NURSE':'NURSE_SETTLEMENT_TO_NURSE',

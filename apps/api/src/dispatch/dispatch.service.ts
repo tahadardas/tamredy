@@ -1,3 +1,4 @@
+import { recordUnresolvedTravel } from '../pricing/billing-exceptions.service.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
@@ -490,11 +491,14 @@ export class DispatchService {
             amount_due=$8::numeric,commission_bps_applied=$9,commission_amount=$10,nurse_earning=$11,owed_to_company=$12,
             payment_status=CASE WHEN $8::numeric=0 THEN 'PAID' ELSE 'DUE' END,billed_at=now() WHERE id=$1`,
             [requestId,bill.minutes,bill.gross,bill.discount,bill.surcharge,bill.distanceFee,bill.tax,bill.due,bill.commissionBps,bill.commission,bill.nurseEarning,bill.owedToCompany]);
-          if (bill.travelDistanceStatus==='UNRESOLVED') await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
-            VALUES($1,$2,'billing.travel_distance_unresolved')`,[requestId,userId]);
-          await this.billing.issueInvoice(
+          const issued = await this.billing.issueInvoice(
             c,requestId,t.rows[0].id,nurseId,request.currency_code ?? 'SYP_NEW',bill,{...pricing,travelDistanceStatus:bill.travelDistanceStatus},
           );
+          if (bill.travelDistanceStatus==='UNRESOLVED' && Number(pricing.fees?.perKm)>0) {
+            await recordUnresolvedTravel(c,t.rows[0].id,assignmentId,issued.invoice.id);
+            await c.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
+              VALUES($1,$2,'billing.travel_distance_unresolved')`,[requestId,userId]);
+          }
         }
         if (admin) {
           await c.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)

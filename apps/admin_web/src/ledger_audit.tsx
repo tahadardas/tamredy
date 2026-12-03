@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import type {Live} from './pages';
 import {getJson} from './session';
 import {Panel, Table} from './ui';
+import {BillingExceptions} from './billing_exceptions';
 
 type Amounts = {debit: string; credit: string};
 type LedgerLeg = Amounts & {id: string; account: string; name: string | null};
@@ -54,7 +55,7 @@ export function LedgerAudit({live}: {live: Live}) {
 
   const next = page?.nextCursor;
   const flagged = page?.items.filter(item => !item.balanced).length;
-  return <Panel title="دفتر الأستاذ المالي المزدوج">
+  return <><BillingExceptions/><Panel title="دفتر الأستاذ المالي المزدوج">
     <div className="toolbar">
       {page?.items.length ? <span>القيود في هذه الصفحة {page.items.length}، وتحتاج إلى مراجعة {flagged}</span> : null}
       <button className="pill" onClick={() => {setCursors([null]); refresh(value => value + 1);}}>تحديث القيود</button>
@@ -84,5 +85,5 @@ export function LedgerAudit({live}: {live: Live}) {
       <button className="pill" disabled={cursors.length === 1} onClick={() => setCursors(previous => previous.slice(0, -1))}>السابق</button>
       <button className="pill" disabled={!next} onClick={() => {if (next) setCursors(previous => [...previous, next]);}}>التالي</button>
     </div>}
-  </Panel>;
+  </Panel></>;
 }

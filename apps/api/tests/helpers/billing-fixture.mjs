@@ -24,6 +24,7 @@ export async function migrateBillingFixtures(pg) {
     }
   }
   await pg.exec(readFileSync(new URL('099_rc6_assignment_financial_holds.sql',folder),'utf8'));
+  await pg.exec(readFileSync(new URL('112_rc7_billing_exception_resolution.sql',folder),'utf8'));
   const travel=readFileSync(new URL('101_rc6_assignment_travel_distance.sql',folder),'utf8');
   await pg.exec(travel.slice(0,travel.indexOf('-- Preserve')));
   await pg.exec(`ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'INSTANT',
