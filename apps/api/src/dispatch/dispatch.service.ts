@@ -164,6 +164,13 @@ export class DispatchService {
           WHERE request_id=$1 AND nurse_id=$2 AND source_type='INSTANT_OFFER' AND source_id=$3`,
         [requestId,nurseId,offerId])).rows[0];
         if (!assignment) conflict('ASSIGNMENT_REPLAY_UNVERIFIABLE');
+        if (assignment.status==='ACTIVE' || assignment.status==='RESERVED') {
+          const hold=await c.query(`SELECT 1 FROM financial_reservations f
+            WHERE f.nurse_id=$2 AND f.reference_id=$3 AND (f.assignment_id=$1 OR (
+              f.assignment_id IS NULL AND (SELECT count(*) FROM request_assignments
+                WHERE request_id=$3::uuid AND nurse_id=$2)=1))`,[assignment.id,nurseId,requestId]);
+          if (!hold.rowCount) conflict('FINANCIAL_RESERVATION_REQUIRED');
+        }
         const snapshot = assignment.commission_policy_snapshot;
         const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
           currencyCode:snapshot.currencyCode,estimatedCommission:snapshot.reservationAmount,
