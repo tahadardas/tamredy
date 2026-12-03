@@ -14,6 +14,8 @@ export function featureCapabilities(env = process.env) {
     pushEnabled: env.PUSH_ENABLED !== 'false',
     realtimeEnabled: env.REALTIME_ENABLED !== 'false',
     voiceEnabled: env.VOICE_ENABLED !== 'false',
+    // CHAT_ATTACHMENTS_ENABLED cannot expose a route without real encrypted storage.
+    chatAttachmentsEnabled: false,
     guardianNightPolicyEnabled: enabled('GUARDIAN_NIGHT_POLICY_ENABLED'),
     walletProviderEnabled: enabled('WALLET_PROVIDER_ENABLED'),
   };

@@ -36,6 +36,7 @@ class ServerCapabilities {
   final bool realtimeEnabled;
   final bool pushEnabled;
   final bool voiceEnabled;
+  final bool chatAttachmentsEnabled;
   final bool scheduledVisitsEnabled;
   final bool openMarketplaceEnabled;
   final bool openDispatchEnabled;
@@ -51,6 +52,7 @@ class ServerCapabilities {
     this.realtimeEnabled = false,
     this.pushEnabled = false,
     this.voiceEnabled = false,
+    this.chatAttachmentsEnabled = false,
     this.scheduledVisitsEnabled = false,
     this.openMarketplaceEnabled = false,
     this.openDispatchEnabled = false,
@@ -67,6 +69,7 @@ class ServerCapabilities {
     realtimeEnabled: j['realtimeEnabled'] == true,
     pushEnabled: j['pushEnabled'] == true,
     voiceEnabled: j['voiceEnabled'] == true,
+    chatAttachmentsEnabled: j['chatAttachmentsEnabled'] == true,
     scheduledVisitsEnabled: j['scheduledVisitsEnabled'] == true,
     openMarketplaceEnabled: j['openMarketplaceEnabled'] == true,
     openDispatchEnabled: j['openDispatchEnabled'] == true,

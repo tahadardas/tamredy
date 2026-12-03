@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
-import { IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Request, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { AuthGuard, AuthRequest } from '../auth/auth.guard.js';
 import { ChatService } from './chat.service.js';
 import { PatientSupportService } from './patient-support.service.js';
@@ -45,23 +45,6 @@ class RequestChatMessageDto extends SendMessageDto {
 class MarkReadDto {
   @IsUUID()
   messageId!: string;
-}
-
-class AttachmentMetadataDto {
-  @IsString()
-  @MaxLength(255)
-  filename!: string;
-
-  @IsString()
-  @MaxLength(100)
-  mimeType!: string;
-
-  @IsNumber()
-  @Min(1)
-  sizeBytes!: number;
-
-  @IsOptional()
-  isPrescription?: boolean;
 }
 
 @Controller('v1')
@@ -151,38 +134,11 @@ export class ChatController {
   }
 
   @Post('conversations/:id/attachments')
-  @HttpCode(201)
   async uploadAttachment(
     @Request() r: AuthRequest,
     @Param('id',ParseUUIDPipe) conversationId: string,
-    @Body() body: AttachmentMetadataDto,
   ) {
-    await this.chat.assertMembership(r.user!.id, conversationId,'UPLOAD');
-
-    // Validate size (max 10MB)
-    if (body.sizeBytes > 10 * 1024 * 1024) {
-      throw new Error('ATTACHMENT_TOO_LARGE: Max 10MB allowed');
-    }
-
-    // Ban executables and unsafe types
-    const allowedMime = [
-      'image/jpeg', 'image/png', 'image/webp',
-      'application/pdf', 'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ];
-
-    if (!allowedMime.includes(body.mimeType)) {
-      throw new Error('UNSUPPORTED_MIME_TYPE: Only medical documents, PDFs, and images are permitted');
-    }
-
-    // Generate secure opaque storage token
-    const storageKey = `att_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    const authorizedDownloadUrl = `/v1/attachments/${storageKey}`;
-
-    return {
-      storageKey,
-      authorizedDownloadUrl,
-      isPrescription: Boolean(body.isPrescription),
-    };
+    await this.chat.assertMembership(r.user!.id,conversationId,'UPLOAD');
+    throw new ServiceUnavailableException({code:'CHAT_ATTACHMENTS_DISABLED'});
   }
 }

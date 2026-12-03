@@ -44,6 +44,7 @@ class AeroChatView extends StatefulWidget {
   final ValueChanged<String> onSendMessage;
   final ValueChanged<AeroChatMessage>? onRetryMessage;
   final VoidCallback? onPickAttachment;
+  final bool chatAttachmentsEnabled;
   final bool isSending;
 
   const AeroChatView({
@@ -56,6 +57,7 @@ class AeroChatView extends StatefulWidget {
     required this.onSendMessage,
     this.onRetryMessage,
     this.onPickAttachment,
+    this.chatAttachmentsEnabled = false,
     this.isSending = false,
   });
 
@@ -178,7 +180,7 @@ class _AeroChatViewState extends State<AeroChatView> {
               top: false,
               child: Row(
                 children: [
-                  if (widget.onPickAttachment != null)
+                  if (widget.chatAttachmentsEnabled && widget.onPickAttachment != null)
                     IconButton(
                       icon: Icon(Icons.attach_file_rounded, color: tc.textSecondary),
                       onPressed: widget.onPickAttachment,

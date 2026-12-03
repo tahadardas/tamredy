@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { DbService } from '../db/db.service.js';
 import type { RecipientRole } from '../notifications/notification-routing.js';
@@ -107,11 +107,14 @@ export class ChatService {
 
   async sendMessage(userId: string, conversationId: string, dto: SendChatMessageDto) {
     const content = dto.content.trim();
-    if (!content && !dto.attachmentUrl) throw new BadRequestException({code:'EMPTY_MESSAGE'});
     const advisory=inspectMessageForContactInfo(content);
     return this.db.transaction(async client=>{
       await this.authorization.lockForWrite(client,conversationId);
       const access=await this.authorization.assertAllowed(userId,conversationId,'SEND',client);
+      if (dto.attachmentUrl != null || dto.attachmentMeta != null || (dto.messageType ?? 'TEXT') !== 'TEXT') {
+        throw new ServiceUnavailableException({code:'CHAT_ATTACHMENTS_DISABLED'});
+      }
+      if (!content) throw new BadRequestException({code:'EMPTY_MESSAGE'});
       if (dto.replyToMessageId && !(await client.query(
         'SELECT 1 FROM chat_messages WHERE id=$1 AND conversation_id=$2',[dto.replyToMessageId,conversationId],
       )).rowCount) throw new BadRequestException({code:'INVALID_CHAT_REPLY_TARGET'});
