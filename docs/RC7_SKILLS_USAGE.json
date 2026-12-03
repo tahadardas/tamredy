@@ -1,0 +1,148 @@
+[
+  {
+    "skill": "differential-review",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/differential-review/skills/differential-review/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "insecure-defaults",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/insecure-defaults/commands/audit.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED",
+    "sourceNote": "Official checkout provides a plugin command and reference corpus."
+  },
+  {
+    "skill": "sharp-edges",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/sharp-edges/skills/sharp-edges/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "property-based-testing",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/property-based-testing/skills/property-based-testing/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "post-patch-validation",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/post-patch-validation/skills/post-patch-validation/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "static-analysis",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/static-analysis/skills/semgrep/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED",
+    "sourceNote": "Official plugin contains separate Semgrep, CodeQL, and SARIF skills. Semgrep guidance was selected."
+  },
+  {
+    "skill": "supply-chain-risk-auditor",
+    "repository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/supply-chain-risk-auditor/skills/supply-chain-risk-auditor/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "supabase-postgres-best-practices",
+    "repository": "https://github.com/supabase/agent-skills",
+    "sourceCommit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "flutter-apply-architecture-best-practices",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/flutter-apply-architecture-best-practices/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "dart-add-unit-test",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/dart-add-unit-test/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "dart-fix-runtime-errors",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/dart-fix-runtime-errors/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "dart-run-static-analysis",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/dart-run-static-analysis/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "flutter-add-widget-test",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/flutter-add-widget-test/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "flutter-add-integration-test",
+    "repository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/flutter-add-integration-test/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "vercel-react-best-practices",
+    "repository": "https://github.com/vercel-labs/agent-skills",
+    "sourceCommit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+    "skillPath": "skills/react-best-practices/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  },
+  {
+    "skill": "verification-before-completion",
+    "repository": "https://github.com/obra/superpowers",
+    "sourceCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "skillPath": "skills/verification-before-completion/SKILL.md",
+    "appliedToFixes": [],
+    "appliedRules": [],
+    "status": "LOADED"
+  }
+]
