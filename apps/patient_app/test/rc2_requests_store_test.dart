@@ -7,6 +7,16 @@ import 'package:tamreedy_patient_app/features/requests/requests_store.dart';
 class RequestsApi extends TamreedyApi {
   final calls = <String>[];
   late Future<Map<String,dynamic>> Function(String path) read;
+  Map<String, dynamic> acceptance = {};
+  final acceptanceKeys = <String?>[];
+  @override
+  Future<Map<String, dynamic>> acceptProposal(String requestId, String proposalId,
+      {int? requestVersion, int? proposalVersion, String? idempotencyKey}) async {
+    acceptanceKeys.add(idempotencyKey);
+    return acceptance;
+  }
+  @override
+  Future<List<dynamic>> getList(String path, {CancelToken? cancelToken}) async => [];
   @override
   Future<Map<String,dynamic>> getMap(String path, {CancelToken? cancelToken}) {
     calls.add(path);
@@ -17,6 +27,19 @@ Map<String,dynamic> row(String id, String status, int version) => {
   'id':id, 'status':status, 'version':version, 'service_title':'رعاية منزلية',
 };
 void main() {
+  test('proposal requires a matching assignment confirmation and preserves the retry key', () async {
+    final api = RequestsApi()..read = (path) async =>
+        path.contains('active-request') ? {'requests': []} : row('one', 'ASSIGNED', 2);
+    final store = RequestsStore(api: api, eventBus: RealtimeEventBus());
+    addTearDown(store.dispose);
+    api.acceptance = {'assigned': true, 'requestId': 'other', 'proposalId': 'p', 'assignmentId': 'a'};
+    await expectLater(store.acceptProposal('one', 'p', requestVersion: 1),
+      throwsA(isA<ApiFailure>()));
+    api.acceptance = {'assigned': true, 'requestId': 'one', 'proposalId': 'p', 'assignmentId': 'a'};
+    expect(await store.acceptProposal('one', 'p', requestVersion: 1), isTrue);
+    expect(api.acceptanceKeys.first, isNotNull);
+    expect(api.acceptanceKeys.last, api.acceptanceKeys.first);
+  });
   test('disposed store cancels pending details without notifying listeners', () async {
     final api = RequestsApi();
     final response = Completer<Map<String, dynamic>>();

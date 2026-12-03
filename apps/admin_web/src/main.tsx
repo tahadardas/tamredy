@@ -22,7 +22,9 @@ import {SafetyDirectory} from './pages_safety_directory';
 import {DispatchMonitor} from './pages_dispatch';
 import {CancellationAppeals} from './pages_appeals';
 import {AppointmentsSchedule} from './pages_schedule';
-import {SupportReports, LedgerAudit, BITelemetry, BookingMarketplaceAdmin} from './pages_expansion';
+import {BITelemetry, BookingMarketplaceAdmin} from './pages_expansion';
+import {SupportReports} from './pages_support_reports';
+import {LedgerAudit} from './ledger_audit';
 import {ClinicalReviews} from './pages_clinical_reviews';
 
 export type NavItem = {
@@ -295,9 +297,13 @@ function App() {
         }
         setMustChange(false);
         if (who.role === 'CLINICAL_REVIEWER') {
-          setActive(current => ['applications', 'credentials', 'clinical-reviews'].includes(current) ? current : 'clinical-reviews');
-          const pending = await getJson('/v1/admin/credentials/pending').catch(() => undefined);
-          setExtra({pending});
+          const [pending,evidenceAccess] = await Promise.all([
+            getJson('/v1/admin/credentials/pending').catch(() => undefined),
+            getJson('/v1/admin/safety/evidence/permissions').then(() => true, () => false),
+          ]);
+          setActive(current => ['applications', 'credentials', 'clinical-reviews'].includes(current)
+            || (current === 'safety-evidence' && evidenceAccess) ? current : 'clinical-reviews');
+          setExtra({pending,evidenceAccess});
           setError('');
           setTick(t => t + 1);
           return;
@@ -306,7 +312,7 @@ function App() {
         // Route-based selective loading + shared sidebar badge counts
         const routeNeedsFinance = ['dashboard', 'finance', 'dues', 'wallet', 'ledger-audit', 'reports'].includes(active);
         const routeNeedsLive = ['dashboard', 'map', 'dispatch', 'requests'].includes(active);
-        const routeNeedsReviews = ['dashboard', 'reviews', 'support-reports'].includes(active);
+        const routeNeedsReviews = ['dashboard', 'reviews'].includes(active);
         const routeNeedsSettings = ['dashboard', 'settings', 'fees', 'regions'].includes(active);
 
         const [m, r] = await Promise.all([
@@ -425,7 +431,7 @@ function App() {
     prices: <ServicesPrices live={live} />,
     marketing: <Marketing live={live} />,
     packs: <Marketing live={live} />,
-    'support-reports': <SupportReports live={live} />,
+    'support-reports': <SupportReports />,
     'support-chat': <SupportConversations />,
     'bi-telemetry': <BITelemetry live={live} />,
     fees: <FeesSettings live={live} />,
@@ -457,7 +463,8 @@ function App() {
             .map(cat => ({
               ...cat,
               items: me?.role === 'CLINICAL_REVIEWER'
-                ? cat.items.filter(item => ['applications', 'credentials', 'clinical-reviews'].includes(item.id))
+                ? cat.items.filter(item => ['applications', 'credentials', 'clinical-reviews'].includes(item.id)
+                  || (item.id === 'safety-evidence' && extra.evidenceAccess))
                 : cat.items,
             }))
             .filter(cat => cat.items.length > 0)
@@ -511,6 +518,7 @@ function App() {
                 ref={cmdInputRef}
                 className="cmd-search-input"
                 type="search"
+                aria-label="البحث في وحدات لوحة الإدارة"
                 placeholder="بحث سريع في الوحدات... (Ctrl+K)"
                 value={cmdQuery}
                 onChange={e => setCmdQuery(e.target.value)}

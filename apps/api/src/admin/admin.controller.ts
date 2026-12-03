@@ -1,5 +1,6 @@
 import { loadFinancialDashboard } from './admin-financial-report.service.js';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Query, Request, UseGuards } from '@nestjs/common';
+import { ADMIN_LEDGER_SCOPE, loadAdminLedger } from './admin-ledger.service.js';
+import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, Patch, Query, Request, UseGuards } from '@nestjs/common';
 import { AuthGuard, AuthRequest, requireRole } from '../auth/auth.guard.js';
 import { DbService } from '../db/db.service.js';
 import { makePage } from '../common/pagination.js';
@@ -36,6 +37,11 @@ export class AdminController {
       (SELECT count(*)::integer FROM care_requests WHERE status='CANCELLED' AND updated_at>=(date_trunc('day',now() AT TIME ZONE 'Asia/Damascus') AT TIME ZONE 'Asia/Damascus')) AS cancelled_today,
       (SELECT count(*)::integer FROM care_requests WHERE status='ESCALATED') AS escalated_requests`);
     return {...counts.rows[0],...await loadFinancialDashboard(this.db)};
+  }
+  @Get('finance/ledger') @Header('Cache-Control', 'private, no-store')
+  ledger(@Request() r: AuthRequest, @Query('limit') limit?: string, @Query('cursor') cursor?: string) {
+    requireRole(r.user!, 'ADMIN');
+    return loadAdminLedger(this.db, r.user!.id, validatedPage(limit, cursor, ADMIN_LEDGER_SCOPE));
   }
   @Get('requests') async requests(@Request() r:AuthRequest,@Query('limit') limit?:string,@Query('cursor') cursor?:string,@Query('status') status?:string) {
     requireRole(r.user!,'ADMIN');

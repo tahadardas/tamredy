@@ -154,47 +154,16 @@ class _TopHeader extends StatelessWidget {
             ),
             ValueListenableBuilder<int>(
               valueListenable: session.unreadNotifications,
-              builder: (context, unread, _) => Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Material(
-                    color: tc.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => PatientNotificationsScreen(session: session),
-                        ),
-                      ),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: tc.border),
-                        ),
-                        child: Icon(Icons.notifications_none_rounded, color: tc.textPrimary),
-                      ),
-                    ),
+              builder: (context, unread, _) => TamIconButton(
+                icon: Icons.notifications_none_rounded,
+                tooltip: unread > 0 ? 'الإشعارات، $unread غير مقروءة' : 'الإشعارات',
+                badgeCount: unread,
+                backgroundColor: tc.surface,
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PatientNotificationsScreen(session: session),
                   ),
-                  if (unread > 0)
-                    PositionedDirectional(
-                      top: -4,
-                      end: -4,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: tc.danger,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          unread > 99 ? '99+' : '$unread',
-                          style: aeroText(size: 10, weight: FontWeight.w800, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ],

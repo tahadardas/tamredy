@@ -56,7 +56,10 @@ export function assertRequestTransition(
   from: string,
   to: RequestStatus,
   actor: RequestTransitionActor,
+  reason?: string,
 ): void {
+  if ((from === 'ARRIVED' || from === 'IN_SERVICE') && to === 'CANCELLED'
+    && actor === 'ADMIN' && reason === 'ADMIN_STALLED_REQUEST_CLOSED') return;
   if (!isRequestStatus(from) || !TRANSITIONS[from].has(to)) {
     conflict(TERMINAL_STATUSES.has(from as RequestStatus)
       ? 'REQUEST_TERMINAL_STATE'
@@ -87,7 +90,7 @@ export async function transitionRequest(
   client: PoolClient,
   input: TransitionRequestInput,
 ): Promise<number> {
-  assertRequestTransition(input.fromStatus, input.toStatus, input.actor);
+  assertRequestTransition(input.fromStatus, input.toStatus, input.actor, input.reason);
 
   const assigned=input.toStatus==='ASSIGNED' && input.assignmentWindow!==undefined;
   const updated = await client.query<{ version: number }>(

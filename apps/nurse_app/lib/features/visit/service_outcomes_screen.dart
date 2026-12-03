@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../core/nurse_session_coordinator.dart';
+import 'clinical_notes_screen.dart';
+import 'visit_store.dart';
 
 class _OutcomeDraft {
   final Map<String, dynamic> item;
@@ -43,10 +45,13 @@ class ServiceOutcomesScreen extends StatefulWidget {
 class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
   bool _loading = true;
   bool _saving = false;
+  bool _needsClinicalNote = false;
   String? _error;
   List<_OutcomeDraft> _drafts = [];
 
-  String get _draftKey => 'nurse_outcomes_draft_${widget.session.visit.assignmentId}';
+  late final _assignmentId = widget.session.visit.assignmentId;
+  late final _requestId = widget.session.visit.requestId;
+  String get _draftKey => 'nurse_outcomes_draft_$_assignmentId';
 
   @override
   void initState() {
@@ -144,10 +149,19 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
     setState(() {
       _saving = true;
       _error = null;
+      _needsClinicalNote = false;
     });
 
     try {
-      final reqId = widget.session.visit.requestId;
+      final visit = widget.session.visit;
+      void checkAssignment() {
+        if (!kDemoMode && (_requestId == null || _assignmentId == null ||
+            visit.requestId != _requestId || visit.assignmentId != _assignmentId ||
+            visit.phase != NurseVisitPhase.inService)) {
+          throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تغيّرت حالة الزيارة. افتح الزيارة الحالية للتحقق منها.');
+        }
+      }
+      checkAssignment();
       for (final d in _drafts.where((d) => d.item['item_status'] == 'PENDING')) {
         final payload = <String, dynamic>{'status': d.status};
         if (d.status == 'COMPLETED') {
@@ -159,24 +173,33 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
         } else {
           payload['reason'] = d.noteCtrl.text.trim();
         }
-        if (!kDemoMode && reqId != null) {
+        if (!kDemoMode) {
           await widget.session.api.post(
-            '/v1/nurse/requests/$reqId/items/${d.item['id']}/outcome',
+            '/v1/nurse/requests/$_requestId/items/${d.item['id']}/outcome',
             payload,
           );
         }
         d.item['item_status'] = d.status;
+        checkAssignment();
       }
 
-      await widget.session.api.writeLocal(_draftKey, null);
-      await widget.session.visit.completeVisit();
+      await visit.completeVisit();
 
-      if (mounted) {
+      try {
+        await widget.session.api.writeLocal(_draftKey, null);
+      } catch (_) {
+        debugPrint('Could not clear the completed visit outcome draft.');
+      }
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop();
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = explainError(e, fallback: 'تعذر حفظ نتائج الخدمات أو إنهاء الزيارة'));
+        final failure = mapApiFailure(e, fallback: 'تعذر حفظ نتائج الخدمات أو إنهاء الزيارة');
+        setState(() {
+          _error = failure.messageAr;
+          _needsClinicalNote = failure.code == 'CLINICAL_VISIT_NOTE_REQUIRED';
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -195,7 +218,7 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
   Widget build(BuildContext context) {
     final tc = context.tamColors;
 
-    return TamScaffold(
+    final scaffold = TamScaffold(
       title: 'توثيق نتائج الخدمات',
       subtitle: 'حدّد الحالة الفعلية لكل خدمة قبل إنهاء الزيارة',
       showBack: true,
@@ -206,6 +229,22 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
           TamErrorState(title: 'تعذر تحميل الخدمات', message: _error!, onRetry: _load)
         else ...[
           if (_error != null) NoticeBox(_error!),
+          if (_needsClinicalNote && _requestId != null && widget.session.visit.requestId == _requestId)
+            SoftButton(
+              'فتح الملاحظات السريرية',
+              onPressed: () async {
+                final saved = await Navigator.of(context).push(MaterialPageRoute<bool>(
+                builder: (_) => NurseClinicalNotesScreen(
+                  session: widget.session,
+                  requestId: _requestId!,
+                  patientName: widget.session.visit.patientName ?? 'المريض',
+                ),
+                ));
+                if (saved == true && mounted && widget.session.visit.requestId == _requestId) {
+                  setState(() { _needsClinicalNote = false; _error = null; });
+                }
+              },
+            ),
           for (final d in _drafts)
             TamCard(
               child: Column(
@@ -302,5 +341,6 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
         ],
       ],
     );
+    return PopScope(canPop: !_saving, child: scaffold);
   }
 }

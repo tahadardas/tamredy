@@ -46,6 +46,8 @@ export function Accounts({live}: {live: Live}) {
   const [tab, setTab] = useState<'PATIENT' | 'NURSE' | 'STAFF'>('PATIENT'); const [items, setItems] = useState<any[] | null>(null);
   const [adding, setAdding] = useState(false); const [secret, setSecret] = useState<string | null>(null); const [edit, setEdit] = useState<any>(null); const [err, setErr] = useState('');
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
   const [more, setMore] = useState(false);
   const [revision, refresh] = useState(0);
   const [working, setWorking] = useState(false);
@@ -56,12 +58,13 @@ export function Accounts({live}: {live: Live}) {
     setItems(null);
     setErr('');
     setMore(false);
-    const path = tab === 'STAFF' ? '/v1/admin/staff' : `/v1/admin/users?role=${tab}&page=${page}`;
-    getJson(path).then(result => {
+    const params = new URLSearchParams({role: tab, page: String(page)});
+    if (query) params.set('q', query);
+    getJson(`/v1/admin/users?${params}`).then(result => {
       if (current) {setItems(result.items);setMore(Boolean(result.hasMore));}
     }).catch(e => {if (current) setErr((e as Error).message);});
     return () => {current = false;};
-  }, [tab,page,revision,live.token]);
+  }, [tab,page,query,revision,live.token]);
   const load = () => refresh(n => n + 1);
   const act = async (f: () => Promise<any>, after?: (r: any) => void) => {
     setWorking(true); setErr('');
@@ -76,8 +79,19 @@ export function Accounts({live}: {live: Live}) {
       <button className={'pill ' + (tab === 'STAFF' ? 'on' : '')} onClick={() => {setTab('STAFF');setPage(1);}}>المشرفون والمراجعون</button>
       <button className="pill on" onClick={() => setAdding(true)}>+ إضافة حساب</button>
     </div>
+    <form className="toolbar" onSubmit={event => {
+      event.preventDefault();
+      setPage(1);
+      setQuery(search.trim());
+    }}>
+      <label>البحث في الحسابات <input type="search" value={search} maxLength={80}
+        placeholder="الاسم أو رقم الهاتف" onChange={event => setSearch(event.target.value)}/></label>
+      <button className="pill on" type="submit">بحث</button>
+      {query && <button className="pill" type="button" onClick={() => {setSearch(''); setQuery(''); setPage(1);}}>مسح البحث</button>}
+    </form>
     {err && <p className="hint err">{err}</p>}
-    {items && <Table head={['الاسم', 'الهاتف', 'النوع', 'الحالة', 'منذ', '']} rows={items.map(u => [u.display_name ?? '—', <span dir="ltr" key="p">{u.phone_e164}</span>, ROLE[u.role] ?? u.role,
+    {!items && !err && <p role="status">جارٍ تحميل الحسابات…</p>}
+    {items && <Table emptyMessage={query ? 'لا توجد حسابات مطابقة في هذا التبويب.' : 'لا توجد حسابات في هذه الصفحة.'} head={['الاسم', 'الهاتف', 'النوع', 'الحالة', 'منذ', '']} rows={items.map(u => [u.display_name ?? '—', <span dir="ltr" key="p">{u.phone_e164}</span>, ROLE[u.role] ?? u.role,
       u.status === 'ACTIVE' ? (u.locked_until && new Date(u.locked_until) > new Date() ? 'مقفل مؤقتًا' : 'نشط') : 'موقوف', fmtDate(u.created_at),
       <span className="acts" key="a">
         {tab === 'PATIENT' && <button className="pill on" onClick={() => setPatient({id:u.id,name:u.display_name??u.phone_e164})}>فتح الملف</button>}
@@ -85,9 +99,8 @@ export function Accounts({live}: {live: Live}) {
         <button className="pill" disabled={working} onClick={() => { if (confirm('هل تحققت من هوية صاحب الحساب؟ تصدر كلمة مؤقتة صالحة 30 دقيقة وتنتهي الجلسات الحالية.')) void act(() => sendJson('POST', `/v1/admin/users/${u.id}/reset-password`), r => setSecret(r.temporaryPassword)); }}>كلمة مرور جديدة</button>
         <button className="pill" disabled={working} onClick={() => void act(() => sendJson('POST', `/v1/admin/users/${u.id}/status`, {status: u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'}))}>{u.status === 'ACTIVE' ? 'إيقاف' : 'تفعيل'}</button>
         <button className="pill danger" disabled={working} onClick={() => {setErr('');setDeleting(u);}}>حذف</button></span>])}/>}
-    {items?.length === 0 && <p>لا توجد حسابات في هذه الصفحة.</p>}
-    {tab !== 'STAFF' && <div className="actions">
-      <button className="pill" disabled={page === 1 || working} onClick={() => setPage(n => n - 1)}>السابق</button>
+    {(page > 1 || more) && <div className="actions">
+      <button className="pill" disabled={page === 1 || working || !items} onClick={() => setPage(n => n - 1)}>السابق</button>
       <button className="pill" disabled={!more || working} onClick={() => setPage(n => n + 1)}>التالي</button>
     </div>}
     {deleting && <Modal title={`حذف حساب ${deleting.display_name ?? deleting.phone_e164}`} onClose={() => {if (!working) setDeleting(null);}}>

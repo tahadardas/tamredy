@@ -15,6 +15,8 @@ const { AdminSettingsController } = await import('../dist/admin/admin-settings.c
 const { DocStore } = await import('../dist/admin/doc-store.js');
 const { RegionsPublicController, AdminRegionsController } = await import('../dist/admin/regions.controller.js');
 const { hashPassword, AuthService } = await import('../dist/auth/auth.service.js');
+const { NursesService } = await import('../dist/nurses/nurses.service.js');
+const { NurseMeController } = await import('../dist/nurses/nurse-me.controller.js');
 
 const {pg}=await buildPglite();
 let chain = Promise.resolve();
@@ -75,6 +77,38 @@ test('skills can be assigned', async () => {
   const s = (await pg.query(`INSERT INTO services(code,title_ar,price_amount) VALUES('X','حقن',100) RETURNING id`)).rows[0].id;
   assert.equal((await nurses.skills(asAdmin, nurseId, { serviceIds: [s] })).skills, 1);
   assert.equal((await nurses.profile(asAdmin, nurseId)).skills.find(x => x.id === s).approved, true);
+});
+
+test('directory and nurse availability agree on the validity of an approved license', async () => {
+  const created = await nurses.create(asAdmin, {
+    phone: '+963911000011', displayName: 'ممرضة مجددة', nurseNo: 5011,
+  });
+  const { user_id: userId } = (await db.query(
+    'UPDATE nurses SET verified=true WHERE id=$1 RETURNING user_id', [created.id],
+  )).rows[0];
+  await db.query(`INSERT INTO nurse_financial_currency_accounts(nurse_id,currency_code,financial_model,credit_limit)
+    VALUES ($1,'SYP_NEW','RECEIVABLES',100000)`, [created.id]);
+  await db.query(`INSERT INTO nurse_credentials(nurse_id,license_ref,expires_at,approved,review_status,submitted_at)
+    VALUES ($1,'EXPIRED',now()-interval '1 day',true,'APPROVED',now()-interval '1 day'),
+           ($1,'NEW-PENDING',now()+interval '1 year',false,'PENDING',now())`, [created.id]);
+  const directory = async () => (await nurses.list(asAdmin, '5011')).items[0].license_status;
+  const readiness = new NurseMeController(db);
+  const context = { user: { id: userId, role: 'NURSE' } };
+  const nurse = new NursesService(db);
+  const enable = () => nurse.availability(userId, { availability: 'AVAILABLE' });
+
+  assert.equal(await directory(), 'EXPIRED');
+  assert.equal((await nurses.profile(asAdmin, created.id)).credentials.find(
+    credential => credential.license_ref === 'EXPIRED',
+  ).approval_expired, true);
+  assert.equal((await readiness.readiness(context)).licenseStatus, 'EXPIRED');
+  await assert.rejects(enable(), code('LICENSE_EXPIRED'));
+
+  await db.query(`UPDATE nurse_credentials SET expires_at=now()+interval '1 day'
+    WHERE nurse_id=$1 AND license_ref='EXPIRED'`, [created.id]);
+  assert.equal(await directory(), 'APPROVED');
+  assert.equal((await readiness.readiness(context)).licenseStatus, 'VALID');
+  assert.equal((await enable()).availabilityIntent, 'AVAILABLE');
 });
 
 test('document upload: stored encrypted, real type checked, licence enters approval queue', async () => {

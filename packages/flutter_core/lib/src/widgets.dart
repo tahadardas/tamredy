@@ -4,6 +4,7 @@ import 'design/tokens/aero_radii.dart';
 import 'design/tokens/aero_typography.dart';
 import 'design/tokens/tam_tokens.dart';
 import 'design/widgets/aero_button.dart';
+import 'design/widgets/tam_navigation.dart';
 import 'theme.dart';
 
 enum Tone { teal, blue, orange, danger }
@@ -91,22 +92,10 @@ class TamScaffold extends StatelessWidget {
                       child: Row(
                         children: [
                           if (showBack)
-                            Material(
-                              color: c.surfaceElevated,
-                              borderRadius: BorderRadius.circular(12),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () => Navigator.of(context).maybePop(),
-                                child: SizedBox(
-                                  width: 44,
-                                  height: 44,
-                                  child: Icon(
-                                    Icons.arrow_back_rounded,
-                                    color: c.textPrimary,
-                                    size: 22,
-                                  ),
-                                ),
-                              ),
+                            TamIconButton(
+                              icon: Icons.arrow_back_rounded,
+                              tooltip: 'رجوع',
+                              onPressed: () => Navigator.of(context).maybePop(),
                             )
                           else
                             Image.asset(
@@ -125,7 +114,7 @@ class TamScaffold extends StatelessWidget {
                                   header: true,
                                   child: Text(
                                     title,
-                                    maxLines: 1,
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: aeroText(size: 19, weight: FontWeight.w800, color: c.textPrimary),
                                   ),

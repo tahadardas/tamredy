@@ -11,6 +11,7 @@ import { LiveLocationService } from '../live-location/live-location.service.js';
 import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
 import { AssignmentLocationAuthorizationService } from '../requests/assignment-location-authorization.service.js';
 import { LiveGateway } from '../realtime/live.gateway.js';
+import { nurseLicenseStatus } from './nurse-license-status.js';
 @Injectable()
 export class NursesService {
   constructor(
@@ -34,8 +35,9 @@ export class NursesService {
         const finance=await this.finance.accountStatus(c,n.id,CASH_CURRENCY_CODE);
         if(!finance.configured) conflict('FINANCIAL_SETUP_REQUIRED');
         if(finance.blocked) conflict(finance.reasonCodes.includes('LEGACY_RECONCILIATION_REQUIRED') ? 'LEGACY_RECONCILIATION_REQUIRED' : 'SETTLEMENT_REQUIRED');
-        const valid=await c.query(`SELECT 1 FROM nurse_credentials WHERE nurse_id=$1 AND approved=true AND expires_at>now()`,[n.id]);
-        if(!valid.rowCount) conflict('LICENSE_NOT_VERIFIED');
+        const licenseStatus = await nurseLicenseStatus(c, n.id);
+        if (licenseStatus === 'EXPIRED') conflict('LICENSE_EXPIRED');
+        if (licenseStatus !== 'VALID') conflict('LICENSE_NOT_VERIFIED');
       }
       const busy=['RESERVED','EN_ROUTE','IN_SERVICE'].includes(n.work_status);
       const next=busy?n.work_status:dto.availability;

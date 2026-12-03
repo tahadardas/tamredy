@@ -4,8 +4,9 @@ import '../../core/nurse_session_coordinator.dart';
 
 class PostVisitReportScreen extends StatefulWidget {
   final NurseSessionCoordinator session;
+  final String visitId;
 
-  const PostVisitReportScreen({super.key, required this.session});
+  const PostVisitReportScreen({super.key, required this.session, required this.visitId});
 
   @override
   State<PostVisitReportScreen> createState() => _PostVisitReportScreenState();
@@ -71,10 +72,11 @@ class _PostVisitReportScreenState extends State<PostVisitReportScreen> {
                   setState(() => _saving = true);
                   try {
                     await widget.session.visit.submitPostVisitReport(
+                      visitId: widget.visitId,
                       stars: _stars,
                       note: _noteCtrl.text,
                     );
-                    if (!context.mounted) return;
+                    if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
                     TamToast.show(context, 'تم حفظ التقرير بنجاح', tone: TamToastTone.success);
                     Navigator.of(context).pop();
                   } catch (e) {

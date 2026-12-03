@@ -72,6 +72,7 @@ class VisitStore extends ChangeNotifier {
   List<Map<String, dynamic>> items = const [];
 
   bool busy = false;
+  bool _completing = false;
   bool loading = false;
   String? error;
   String? syncError;
@@ -166,7 +167,7 @@ class VisitStore extends ChangeNotifier {
   }
 
   Future<void> restoreActiveAssignment({bool force = false}) {
-    if (kDemoMode) return Future.value();
+    if (kDemoMode || _completing) return Future.value();
     if (!force && _restoreInFlight != null) return _restoreInFlight!;
     _restoreCancelToken?.cancel('superseded');
     final token = CancelToken();
@@ -197,7 +198,7 @@ class VisitStore extends ChangeNotifier {
     notifyListeners();
     try {
       final res = await api.getMap('/v1/nurse/me/active-assignment', cancelToken: token);
-      if (gen != _restoreGeneration || sessGen != _sessionGeneration) return;
+      if (gen != _restoreGeneration || sessGen != _sessionGeneration || _completing) return;
 
       final rawInvoices = res['unpaidInvoices'] as List? ?? const [];
       unpaidInvoices = [
@@ -212,7 +213,7 @@ class VisitStore extends ChangeNotifier {
       ];
 
       if (res['hasActive'] != true && res['assignment'] == null) {
-        if (collecting) return;
+        if (collecting || phase == NurseVisitPhase.completed) return;
         activeSnapshot = null;
         if (unpaidInvoices.isEmpty) {
           activeUnpaidInvoice = null;
@@ -394,6 +395,10 @@ class VisitStore extends ChangeNotifier {
       }
       if (de.response?.statusCode == 409) {
         await restoreActiveAssignment();
+        if (session == _sessionGeneration && generation == _assignmentGeneration &&
+            phase != nextPhase) {
+          error = explainError(de, fallback: 'تعذر تنفيذ الانتقال. تحقق من الحالة وأعد المحاولة.');
+        }
       } else {
         error = explainError(de, fallback: 'تعذر تنفيذ الانتقال. تحقق من الحالة وأعد المحاولة.');
       }
@@ -432,16 +437,49 @@ class VisitStore extends ChangeNotifier {
   Future<void> startService() async {
     if (phase != NurseVisitPhase.arrived || busy) return;
     await _step('start', NurseVisitPhase.inService);
-    Analytics.log('visit_started');
+    if (phase == NurseVisitPhase.inService) Analytics.log('visit_started');
   }
 
   Future<void> completeVisit() async {
-    if (phase != NurseVisitPhase.inService || busy) return;
-    await _step('complete', NurseVisitPhase.completed);
-    Analytics.log('visit_completed', {'request_id': requestId ?? ''});
-    if (phase == NurseVisitPhase.completed) {
-      _collectionRequestId = requestId;
-      await loadBill(targetRequestId: requestId);
+    final id = assignmentId;
+    final request = requestId;
+    if (phase != NurseVisitPhase.inService || busy || (!kDemoMode && (id == null || request == null))) {
+      throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'الزيارة غير متاحة للإنهاء الآن.');
+    }
+    final session = _sessionGeneration;
+    final generation = _assignmentGeneration;
+    bool current() => session == _sessionGeneration && generation == _assignmentGeneration &&
+        id == assignmentId && request == requestId;
+    busy = true;
+    _completing = true;
+    error = null;
+    notifyListeners();
+    try {
+      if (!kDemoMode) {
+        final response = await api.post('/v1/nurse/assignments/$id/complete');
+        if (!current() || response['status'] != 'COMPLETED' ||
+            response['assignmentId'] != id || response['requestId'] != request) {
+          throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تعذر تأكيد إنهاء هذه الزيارة. تحقق من حالتها وأعد المحاولة.');
+        }
+        visitOutcome = response['visitOutcome']?.toString();
+        visitOutcomeReason = response['visitOutcomeReason']?.toString();
+        invoiceAbsent = visitOutcome == 'NOT_PERFORMED';
+      }
+      phase = NurseVisitPhase.completed;
+      _collectionRequestId = request;
+      stopNavigation();
+      onActiveAssignmentChanged(false);
+      Analytics.log('visit_completed', {'request_id': request ?? ''});
+      await loadBill(targetRequestId: request);
+      if (!current()) {
+        throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تغيّرت الزيارة المعروضة.');
+      }
+    } finally {
+      if (current()) {
+        _completing = false;
+        busy = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -726,12 +764,15 @@ class VisitStore extends ChangeNotifier {
   }
 
   Future<void> submitPostVisitReport({
+    required String visitId,
     required int stars,
     String note = '',
     String category = 'NORMAL',
   }) async {
-    final visitId = bill?.visitId;
-    if (kDemoMode || visitId == null || visitId.isEmpty) return;
+    if (kDemoMode) return;
+    if (visitId.isEmpty || bill?.visitId != visitId || billIsStale) {
+      throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تعذر التحقق من الزيارة المرتبطة بالتقرير. حدّث الفاتورة ثم أعد المحاولة.');
+    }
     await api.post('/v1/visits/$visitId/nurse-report', {
       'category': category,
       'stars': stars,
@@ -785,6 +826,7 @@ class VisitStore extends ChangeNotifier {
     _detailCancelToken = null;
     stopNavigation();
     busy = false;
+    _completing = false;
     collecting = false;
     billLoading = false;
     visitOutcome = null;

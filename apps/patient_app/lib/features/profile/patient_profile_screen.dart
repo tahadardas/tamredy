@@ -52,6 +52,16 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     style: aeroText(size: 19, weight: FontWeight.w800, color: tc.textPrimary),
                   ),
                   const SizedBox(height: 12),
+                  TamCard(child: ListRow(
+                    icon: Icons.support_agent,
+                    title: 'الدعم والشكاوى',
+                    subtitle: 'قدّم شكوى أو راسل فريق الدعم',
+                    divider: false,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => SupportCenterScreen(api: session.api, eventBus: session.eventBus,
+                        requestId: session.requests.primaryActiveRequest?.id),
+                    )),
+                  )),
                   const SectionTitle('الرعاية الصحية والمستفيدون'),
                   TamCard(
                     child: Column(

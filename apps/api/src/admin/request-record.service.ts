@@ -1,16 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { missing } from '../common/errors.js';
 import { DbService } from '../db/db.service.js';
+import { cancelRequestAdministratively } from '../requests/cancellation.service.js';
 
 @Injectable()
 export class RequestRecordService {
   constructor(private readonly db: DbService) {}
 
+  closeStalled(actor: string, request: string, reason: string, expectedVersion: number, idempotencyKey: string) {
+    return this.db.transaction(client => cancelRequestAdministratively(client,actor,request,
+      {reason,expectedVersion,idempotencyKey,stalledRequest:true}));
+  }
+
   get(actor: string, request: string) {
     return this.db.transaction(async client => {
-      const record = (await client.query(`SELECT r.id,r.status,r.created_at,r.updated_at,r.address_text,r.location_source,
+      const record = (await client.query(`SELECT r.id,r.status,r.version,r.created_at,r.updated_at,r.address_text,r.location_source,
         ST_Y(r.location::geometry) AS latitude,ST_X(r.location::geometry) AS longitude,
         r.currency_code,r.amount_due,r.payment_status,r.paid_at,
+        EXISTS(SELECT 1 FROM clinical_visit_notes cn WHERE cn.request_id=r.id
+          AND cn.status IN ('SUBMITTED','FINALIZED','AMENDED')
+          AND cn.nurse_user_id=(SELECT n.user_id FROM nurses n WHERE n.id=a.nurse_id)) AS clinical_note_submitted,
+        (SELECT count(*)::int FROM care_request_items ci WHERE ci.request_id=r.id) AS service_item_count,
+        (SELECT count(*)::int FROM care_request_items ci WHERE ci.request_id=r.id AND ci.item_status='PENDING') AS pending_item_count,
         a.id AS assignment_id,a.accepted_at,a.departed_at,a.released_at,
         v.arrived_at,v.started_at AS service_started_at,v.completed_at,v.outcome,
         CASE WHEN v.completed_at>=v.arrived_at THEN floor(extract(epoch FROM(v.completed_at-v.arrived_at)))::int END AS visit_seconds,

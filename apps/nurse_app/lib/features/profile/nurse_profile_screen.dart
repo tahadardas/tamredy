@@ -57,6 +57,16 @@ class NurseProfileScreen extends StatelessWidget {
                           ],
                         ),
                       ),
+                      TamCard(child: ListRow(
+                        icon: Icons.support_agent,
+                        title: 'الدعم والشكاوى',
+                        subtitle: 'قدّم شكوى أو راسل فريق الدعم',
+                        divider: false,
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => SupportCenterScreen(api: session.api, eventBus: session.eventBus,
+                            requestId: session.visit.requestId),
+                        )),
+                      )),
                       if (session.approvedSkills.isNotEmpty) ...[
                         const SectionTitle('الخدمات والمهارات المعتمدة'),
                         Wrap(

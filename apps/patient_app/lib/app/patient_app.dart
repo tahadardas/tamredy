@@ -80,6 +80,11 @@ class _TamreedyPatientAppState extends State<TamreedyPatientApp> {
                 eventBus: _session.eventBus,
                 coordinator: _session.notifications,
                 onForegroundPush: (data) => PatientAlarm.handlePush(data),
+                onRealtimeNotification: (data) {
+                  if (data['eventType'] == 'call.incoming') {
+                    PatientAlarm.handlePush(data);
+                  }
+                },
                 onResync: _session.resyncAll,
                 child: PatientShell(session: _session),
               ),

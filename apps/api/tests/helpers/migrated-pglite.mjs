@@ -3,8 +3,8 @@ import {resolve} from 'node:path';
 import {PGlite} from '@electric-sql/pglite';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 const root=resolve(import.meta.dirname,'../../../..');
-export async function buildPglite() {
-  const pg = new PGlite({ extensions: { pgcrypto } });
+export async function buildPglite(extraExtensions = {}) {
+  const pg = new PGlite({ extensions: { pgcrypto, ...extraExtensions } });
   await pg.exec('CREATE EXTENSION IF NOT EXISTS pgcrypto;');
   const strip = (s) =>
     s

@@ -1,7 +1,11 @@
 import {useEffect, useState} from 'react';
-import {getJson, msgOf} from './session';
+import {getJson, msgOf, sendJson} from './session';
+import {createBrowserUuid} from './browser_uuid';
+import {useBusy} from './widgets';
 
 type VisitRecord = {
+  status: string; version: number;
+  clinical_note_submitted: boolean; service_item_count: number; pending_item_count: number;
   address_text: string; latitude: number | null; longitude: number | null;
   created_at: string; updated_at: string; accepted_at?: string; departed_at?: string;
   arrived_at?: string; service_started_at?: string; completed_at?: string; released_at?: string;
@@ -27,10 +31,17 @@ function duration(seconds: number | null) {
   return `${hours ? hours+' ساعة و' : ''}${Math.floor(seconds%3600/60)} دقيقة و${seconds%60} ثانية`;
 }
 
-export function RequestVisitRecord({id}: {id: string}) {
+const closableStatuses = new Set(['ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED']);
+
+export function RequestVisitRecord({id, onClosed}: {id: string; onClosed?: () => void}) {
   const [data,setData] = useState<VisitRecord>();
   const [error,setError] = useState('');
   const [attempt,retry] = useState(0);
+  const [closure,setClosure] = useState<{key: string; reason: string; version: number}>();
+  const [closed,setClosed] = useState(false);
+  const [completion,setCompletion] = useState<{reason:string; endedAtDamascus:string; version:number}>();
+  const [completed,setCompleted] = useState(false);
+  const {busy,err,run,setErr} = useBusy();
   useEffect(() => {
     let active = true;
     getJson(`/v1/admin/requests/${id}/visit-record`).then(result => {
@@ -51,6 +62,74 @@ export function RequestVisitRecord({id}: {id: string}) {
     ['آخر تحديث للطلب',data.updated_at],
   ];
   return <section aria-label="سجل الزيارة">
+    {closed && <p role="status">أُغلق الطلب إداريًا وسُجّل سبب الإغلاق.</p>}
+    {completed && <p role="status">أُكملت الزيارة وسُجّل القرار في سجل التدقيق.</p>}
+    {onClosed && data.status === 'IN_SERVICE' && !closed && !completed && !closure && <div>
+      {completion ? <form className="panel" onSubmit={e => {
+        e.preventDefault();
+        if (busy || !completion.reason.trim() || !completion.endedAtDamascus) return;
+        void run(async () => {
+          await sendJson('POST',`/v1/admin/requests/${id}/complete-documented-visit`,
+            {reason:completion.reason.trim(),endedAtDamascus:completion.endedAtDamascus,expectedVersion:completion.version});
+          setCompleted(true);
+          setCompletion(undefined);
+          retry(value => value + 1);
+          onClosed();
+        });
+      }}>
+        <h3>إكمال زيارة موثّقة</h3>
+        <p>أدخل وقت انتهاء الخدمة الفعلي من سجل الممرض. تُحسب الفاتورة حتى ذلك الوقت.</p>
+        <label>وقت الانتهاء الفعلي بتوقيت دمشق
+          <input type="datetime-local" required step={1} disabled={busy} value={completion.endedAtDamascus}
+            onChange={e => setCompletion({...completion,endedAtDamascus:e.target.value})}/>
+        </label>
+        <label>سبب الإكمال الإداري
+          <textarea required maxLength={500} disabled={busy} value={completion.reason}
+            onChange={e => setCompletion({...completion,reason:e.target.value})}/>
+        </label>
+        {err && <p className="err" role="alert">{err}</p>}
+        <div className="actions">
+          <button type="submit" className="pill on" disabled={busy || !completion.reason.trim() || !completion.endedAtDamascus}>تأكيد إكمال الزيارة</button>
+          <button type="button" className="pill" disabled={busy} onClick={() => {setCompletion(undefined);retry(n => n+1);}}>رجوع وتحديث</button>
+        </div>
+      </form> : <div className="actions">
+        {!data.clinical_note_submitted && <p>على الممرض المكلّف إرسال التقرير السريري أولًا.</p>}
+        {(data.service_item_count === 0 || data.pending_item_count > 0) && <p>يجب توثيق نتيجة كل خدمة قبل الإكمال.</p>}
+        <button className="pill on" disabled={!data.clinical_note_submitted || data.service_item_count === 0 || data.pending_item_count > 0}
+          onClick={() => {setErr('');setCompletion({reason:'',endedAtDamascus:'',version:data.version});}}>إكمال زيارة موثّقة</button>
+        <button className="pill" onClick={() => retry(n => n+1)}>تحديث التوثيق</button>
+      </div>}
+    </div>}
+    {onClosed && closableStatuses.has(data.status) && !closed && !completed && !completion && (closure ?
+      <form className="panel" onSubmit={e => {
+        e.preventDefault();
+        if (busy || !closure.reason.trim()) return;
+        void run(async () => {
+          await sendJson('POST', `/v1/admin/requests/${id}/close-stalled`,
+            {reason:closure.reason.trim(),expectedVersion:closure.version}, {'Idempotency-Key':closure.key});
+          setClosed(true);
+          setClosure(undefined);
+          retry(value => value + 1);
+          onClosed();
+        });
+      }}>
+        <h3>إغلاق الطلب العالق</h3>
+        <p>استخدم هذا الإجراء بعد التحقق من توقف الزيارة وعدم تقديم خدمة أو تحصيل مبلغ.</p>
+        <label>سبب الإغلاق
+          <textarea required maxLength={500} value={closure.reason} disabled={busy}
+            onChange={e => setClosure({...closure,reason:e.target.value,key:createBrowserUuid()})}/>
+        </label>
+        {err && <p className="err" role="alert">{err}</p>}
+        <div className="actions">
+          <button type="submit" className="pill danger" disabled={busy || !closure.reason.trim()}>
+            {busy ? 'جارٍ الإغلاق…' : 'تأكيد الإغلاق'}
+          </button>
+          <button type="button" className="pill" disabled={busy} onClick={() => {setClosure(undefined);retry(n => n+1);}}>رجوع وتحديث</button>
+        </div>
+      </form> : <button className="pill danger" onClick={() => {
+        setErr('');
+        setClosure({key:createBrowserUuid(),reason:'',version:data.version});
+      }}>إغلاق طلب عالق</button>)}
     <h3>عنوان الزيارة المثبّت</h3>
     <p>{data.address_text || 'العنوان غير مسجل'}</p>
     {map && <>

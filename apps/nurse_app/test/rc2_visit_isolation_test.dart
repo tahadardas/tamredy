@@ -13,7 +13,9 @@ class VisitCommandApi extends VisitApi {
   final local = <String, String>{};
   Map<String, dynamic> reply = {};
   String? sentKey;
+  String? sentPath;
   bool loseResponse = false;
+  String? conflictCode;
   String owner = 'confirmed-nurse';
   Map<String,dynamic> lookup = {'found':false,'invoiceId':'bill-a','currencyCode':'SYP_NEW'};
   @override
@@ -37,7 +39,13 @@ class VisitCommandApi extends VisitApi {
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body,
       Map<String, String>? headers, CancelToken? cancelToken]) async {
     sentKey = headers?['Idempotency-Key'];
+    sentPath = path;
     if (loseResponse) throw StateError('response lost');
+    if (conflictCode != null) {
+      final request = RequestOptions(path: path);
+      throw DioException.badResponse(statusCode: 409, requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 409, data: {'code': conflictCode}));
+    }
     return reply;
   }
 }
@@ -47,6 +55,33 @@ Map<String,dynamic> snapshot(String id,{required bool authorized}) => {'hasActiv
   'beneficiary_name':authorized?'المستفيد أ':null,'address_text':authorized?'دمشق':null,
   'patient_lat':authorized?33.5:null,'patient_lng':authorized?36.3:null,'items':[]}};
 void main(){
+  test('a rejected start keeps the server reason after refreshing the visit', () async {
+    final api = VisitCommandApi()..conflictCode = 'VISIT_NOT_ARRIVED';
+    api.read = (_) async {
+      final response = snapshot('a', authorized: true);
+      response['assignment']['request_status'] = 'ARRIVED';
+      return response;
+    };
+    final store = VisitStore(api: api, eventBus: RealtimeEventBus(), onActiveAssignmentChanged: (_) {});
+    addTearDown(store.dispose);
+    await store.restoreActiveAssignment();
+    await store.startService();
+    expect(store.phase, NurseVisitPhase.arrived);
+    expect(store.error, isNotNull);
+    expect(store.busy, isFalse);
+  });
+  test('post-visit report requires the original visit and a verified bill', () async {
+    final api = VisitCommandApi();
+    final store = VisitStore(api: api, eventBus: RealtimeEventBus(), onActiveAssignmentChanged: (_) {});
+    addTearDown(store.dispose);
+    store.bill = BillInfo.fromJson({'visitId': 'visit-a', 'currencyCode': 'SYP_NEW'});
+    await expectLater(store.submitPostVisitReport(visitId: 'visit-a', stars: 4), throwsA(isA<ApiFailure>()));
+    store.billIsStale = false;
+    await expectLater(store.submitPostVisitReport(visitId: 'visit-b', stars: 4), throwsA(isA<ApiFailure>()));
+    expect(api.sentPath, isNull);
+    await store.submitPostVisitReport(visitId: 'visit-a', stars: 4);
+    expect(api.sentPath, '/v1/visits/visit-a/nurse-report');
+  });
   test('legacy key, uncertain POST, failed bill refresh and a second equal payment', () async {
     final api = VisitCommandApi();
     api.local['cash_collect_v3_request-a_50'] = 'original-operation-key';
@@ -101,7 +136,8 @@ void main(){
     final api = VisitCommandApi();
     var reads = 0;
     api.read = (_) async { reads++; throw StateError('no invoice expected'); };
-    api.reply = {'visitOutcome':'NOT_PERFORMED','visitOutcomeReason':'PATIENT_REFUSED'};
+    api.reply = {'status':'COMPLETED','assignmentId':'assignment-a','requestId':'request-a',
+      'visitOutcome':'NOT_PERFORMED','visitOutcomeReason':'PATIENT_REFUSED'};
     final store = VisitStore(api:api,eventBus:RealtimeEventBus(),onActiveAssignmentChanged:(_){});
     store.assignmentId = 'assignment-a';
     store.requestId = 'request-a';
@@ -112,6 +148,12 @@ void main(){
     expect(store.visitOutcomeReason,'PATIENT_REFUSED');
     expect(store.bill,isNull);
     expect(reads,0);
+    api.read = (_) async => {'hasActive': false, 'unpaidInvoices': []};
+    await store.restoreActiveAssignment();
+    expect(store.phase, NurseVisitPhase.completed);
+    expect(store.invoiceAbsent, isTrue);
+    store.finishAndReturnAvailable();
+    expect(store.phase, NurseVisitPhase.idle);
     store.dispose();
   });
   test('new assignment and revoked location clear previous patient fields',() async {

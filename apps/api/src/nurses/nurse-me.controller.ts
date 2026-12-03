@@ -9,6 +9,7 @@ import { NurseEligibilityEngine } from '../dispatch/nurse-eligibility.engine.js'
 import { LiveLocationReadService } from '../live-location/live-location-read.service.js';
 import { NurseFinancialAccountService } from './nurse-financial-account.service.js';
 import { CASH_CURRENCY_CODE } from '../pricing/cash-currency.js';
+import { nurseLicenseStatus } from './nurse-license-status.js';
 
 /** Read-only nurse views used by N01, N06, N07 and N09. Amounts are computed
  *  from completed requests; no real balance exists until a licensed provider
@@ -104,8 +105,8 @@ export class NurseMeController {
     const maxHeartbeatAgeSeconds = Number(dispatchSettings.maxHeartbeatAgeSeconds ?? 120);
 
     // Check credentials
-    const creds = await this.db.query(`SELECT 1 FROM nurse_credentials WHERE nurse_id=$1 AND approved=true AND expires_at>now()`, [nurseId]);
-    const credentialsApproved = (creds.rowCount ?? 0) > 0;
+    const licenseStatus = await nurseLicenseStatus(this.db, nurseId);
+    const credentialsApproved = licenseStatus === 'VALID';
 
     // Check skills
     const skills = await this.db.query(`SELECT s.id, s.title_ar FROM nurse_skills ns JOIN services s ON s.id=ns.service_id WHERE ns.nurse_id=$1 AND ns.approved=true AND s.active=true`, [nurseId]);
@@ -146,7 +147,9 @@ export class NurseMeController {
       unmet.push('الحساب بانتظار الاعتماد الإداري النهائي');
     } else if (!credentialsApproved) {
       calculatedStatus = 'VERIFICATION_REQUIRED';
-      unmet.push('الترخيص المهني بحاجة إلى اعتماد أو منتهي الصلاحية');
+      unmet.push(licenseStatus === 'EXPIRED'
+        ? 'انتهت صلاحية الترخيص المهني. راجع الإدارة لتقديم وثيقة سارية.'
+        : 'الترخيص المهني بحاجة إلى اعتماد.');
     } else if (!financialAccount.configured) {
       calculatedStatus = 'FINANCIAL_SETUP_REQUIRED';
       unmet.push('حسابك معتمد طبيًا، ويحتاج إلى استكمال الإعداد المالي من الإدارة.');
@@ -201,6 +204,7 @@ export class NurseMeController {
       workStatus: row.work_status,
       verified: row.verified,
       credentialsApproved,
+      licenseStatus,
       skillsCount,
       approvedSkills: skills.rows.map(s => s.title_ar),
       settlementBlocked,

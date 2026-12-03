@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import 'package:tamreedy_nurse_app/availability_manager.dart';
 import 'package:tamreedy_nurse_app/core/nurse_session_coordinator.dart';
+import 'package:tamreedy_nurse_app/features/availability/availability_store.dart';
 import 'package:tamreedy_nurse_app/features/marketplace/marketplace_screen.dart';
 
 class NurseCapabilitiesApi extends TamreedyApi {
@@ -22,6 +23,7 @@ class NurseCapabilitiesApi extends TamreedyApi {
   int historyReads = 0;
   int withdrawals = 0;
   int readinessReads = 0;
+  String? availabilityErrorCode;
 
   @override
   Future<Map<String, dynamic>> getMap(
@@ -41,7 +43,21 @@ class NurseCapabilitiesApi extends TamreedyApi {
 
   @override
   Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body,
-    {CancelToken? cancelToken}) async => {};
+    {CancelToken? cancelToken}) async {
+    if (path == '/v1/nurse/me/availability' && availabilityErrorCode != null) {
+      final request = RequestOptions(path: path);
+      throw DioException.badResponse(
+        statusCode: 409,
+        requestOptions: request,
+        response: Response(
+          requestOptions: request,
+          statusCode: 409,
+          data: {'code': availabilityErrorCode},
+        ),
+      );
+    }
+    return {};
+  }
 
   @override
   Future<List<dynamic>> getMarketplaceRequests({
@@ -97,6 +113,16 @@ class NurseCapabilitiesApi extends TamreedyApi {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('expired license has a dedicated availability state without a GPS error', () async {
+    final api = NurseCapabilitiesApi()..availabilityErrorCode = 'LICENSE_EXPIRED';
+    final store = AvailabilityStore(api: api, refreshOffers: () async {});
+    addTearDown(store.dispose);
+    await store.setAvailability(true);
+    expect(store.state, NurseReadinessState.licenseExpired);
+    expect(store.intentAvailable, isFalse);
+    expect(store.toggleError, isNull);
+  });
 
   test(
     'unknown and disabled capabilities prevent new proposal mutations',

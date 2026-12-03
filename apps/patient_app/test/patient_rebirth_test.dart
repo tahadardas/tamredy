@@ -64,6 +64,21 @@ void main() {
     PatientRouter.currentTab.value = 0;
   });
 
+  testWidgets('patient home respects the status bar and exposes a full-size notification button', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+    addTearDown(tester.view.reset);
+    final session = _buildMockSession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_wrapRtl(PatientShell(session: session)));
+    await tester.pumpAndSettle();
+    final notifications = find.byTooltip('الإشعارات');
+    expect(tester.getTopLeft(notifications).dy, greaterThanOrEqualTo(48));
+    expect(tester.getSize(notifications), const Size(48, 48));
+    expect(tester.takeException(), isNull);
+  });
+
   test('CatalogStore filters accurately with Arabic Alef/Teh-Marbuta normalization', () {
     final session = _buildMockSession();
     addTearDown(session.dispose);

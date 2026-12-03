@@ -10,13 +10,26 @@ const patientCallChannelId = 'tamreedy_patient_calls_v3';
 const patientUpdatesChannelId = 'tamreedy_patient_updates_v3';
 const patientAlertSound = RawResourceAndroidNotificationSound('tamreedy_alert');
 
+String? patientAlertKey(AppNotificationEvent event) {
+  if (event.raw['skipPush'] == true || event.raw['skipPush'] == 'true') return null;
+  final subject = switch (event.eventType) {
+    'request.assigned' => event.assignmentId ?? event.requestId ?? event.eventId,
+    'chat.message' => event.raw['messageId']?.toString() ?? event.eventId,
+    'call.incoming' => event.callId ?? event.eventId,
+    _ => null,
+  };
+  if (subject == null) return null;
+  final id = subject.trim().isEmpty ? event.eventId : subject.trim();
+  return id.isEmpty ? null : '${event.recipientUserId}:${event.eventType}:$id';
+}
+
 /// Patient App notification & call alert handler (Tamreedy 3.0).
 ///
 /// Enforces:
 /// - Role isolation (`PATIENT` / `PATIENT_APP` only).
 /// - `eventId` deduplication and expiry checks.
 /// - Clear separation between insistent call alarms (`call.incoming`)
-///   and standard high-priority updates (proposals, assignment, visit progress, billing, chat).
+///   and standard assignment and chat notifications.
 class PatientAlarm {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
@@ -83,7 +96,7 @@ class PatientAlarm {
       const AndroidNotificationChannel(
         patientUpdatesChannelId,
         'تحديثات الطلب والزيارة',
-        description: 'عروض الممرضين وتقدم الزيارة والفواتير والمحادثات',
+        description: 'تأكيد إسناد الطلب والرسائل الجديدة',
         importance: Importance.high,
         playSound: true,
         enableVibration: true,
@@ -174,10 +187,11 @@ class PatientAlarm {
           android: AndroidNotificationDetails(
             patientUpdatesChannelId,
             'تحديثات الطلب والزيارة',
-            channelDescription: 'عروض الممرضين وتقدم الزيارة والفواتير والمحادثات',
+            channelDescription: 'تأكيد إسناد الطلب والرسائل الجديدة',
             importance: Importance.high,
             priority: Priority.high,
             autoCancel: true,
+            onlyAlertOnce: true,
             playSound: true,
           ),
         ),
@@ -199,32 +213,22 @@ class PatientAlarm {
     if (role != 'PATIENT' || targetApp != 'PATIENT_APP') return;
     final authUid = coordinator?.authenticatedUserId;
     final recipientUid = '${data['recipientUserId'] ?? ''}'.trim();
-    if (authUid != null && authUid.isNotEmpty && recipientUid != authUid) return;
+    if (recipientUid.isEmpty || (authUid != null && authUid.isNotEmpty && recipientUid != authUid)) return;
 
     final expiresAt = DateTime.tryParse('${data['expiresAt'] ?? ''}');
     if (expiresAt != null && expiresAt.isBefore(DateTime.now().toUtc())) return;
 
-    final eventId = '${data['eventId'] ?? data['id'] ?? ''}';
-    if (coordinator != null) {
-      final ev = AppNotificationEvent.fromMap(data);
-      if (!coordinator!.acceptEvent(ev, dedupe: true)) return;
-    } else if (!_markHandled(eventId)) {
-      return;
-    }
-
-    final type = '${data['eventType'] ?? data['type'] ?? ''}';
-    final isCallAlarm = type == 'call.incoming' || '${data['priority'] ?? ''}'.toUpperCase() == 'ALARM';
+    final event = AppNotificationEvent.fromMap(data);
+    final notifKey = patientAlertKey(event);
+    if (notifKey == null || coordinator?.acceptEvent(event, dedupe: true) == false ||
+        !_markHandled(notifKey)) return;
+    final type = event.eventType;
 
     final title = titleOverride ??
         data['title']?.toString() ??
         switch (type) {
           'call.incoming' => 'مكالمة صوتية واردة',
-          'marketplace.proposal.created' => 'عرض جديد من ممرض',
           'request.assigned' => 'تم إسناد الطلب لممرض',
-          'visit.depart' => 'الممرض في الطريق إليك',
-          'visit.arrive' => 'وصل الممرض إلى موقعك',
-          'visit.start' => 'بدأت الزيارة التمريضية',
-          'visit.complete' => 'تم إنهاء الزيارة',
           'chat.message' => 'رسالة جديدة في المحادثة',
           _ => 'تحديث على طلبك',
         };
@@ -232,16 +236,11 @@ class PatientAlarm {
         data['body']?.toString() ??
         switch (type) {
           'call.incoming' => 'اضغط للرد على المكالمة الآن',
-          'marketplace.proposal.created' => 'راجع العرض المقدم وقارن وقت الوصول',
           'chat.message' => 'افتح المحادثة لقراءة الرسالة',
           _ => 'افتح تطبيق تمريضي لمتابعة التفاصيل',
         };
 
-    final notifKey = eventId.isNotEmpty
-        ? eventId
-        : '${data['callId'] ?? data['proposalId'] ?? data['requestId'] ?? DateTime.now().millisecondsSinceEpoch}';
-
-    if (isCallAlarm) {
+    if (type == 'call.incoming') {
       await showCallAlert(id: notifKey, title: title, body: body, data: data);
     } else {
       await showStandardNotification(id: notifKey, title: title, body: body, data: data);
@@ -256,14 +255,12 @@ class PatientAlarm {
 
 @pragma('vm:entry-point')
 Future<void> patientBackgroundHandler(RemoteMessage message) async {
+  // FCM already renders notification payloads in the background.
+  if (message.notification != null) return;
   try {
     await Firebase.initializeApp();
   } catch (_) {
     // Firebase options may not be configured in local/dev builds.
   }
-  await PatientAlarm.handlePush(
-    message.data,
-    titleOverride: message.notification?.title,
-    bodyOverride: message.notification?.body,
-  );
+  await PatientAlarm.handlePush(message.data);
 }

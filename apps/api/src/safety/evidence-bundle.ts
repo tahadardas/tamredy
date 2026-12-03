@@ -14,12 +14,16 @@ export function sha256(data: Buffer) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-function evidenceKey() {
+export function evidenceKeyConfigured() {
   const key = process.env.GUARDIAN_EVIDENCE_KEY;
-  if (!key || !/^[0-9a-f]{64}$/i.test(key) || /^0+$/.test(key)) {
+  return Boolean(key && /^[0-9a-f]{64}$/i.test(key) && !/^0+$/.test(key));
+}
+
+function evidenceKey() {
+  if (!evidenceKeyConfigured()) {
     throw new ServiceUnavailableException({code:'SAFETY_EVIDENCE_KEY_NOT_CONFIGURED'});
   }
-  return Buffer.from(key,'hex');
+  return Buffer.from(process.env.GUARDIAN_EVIDENCE_KEY!,'hex');
 }
 
 export function sealEvidence(contents: Buffer, approvalId: string) {

@@ -1,0 +1,128 @@
+.evidence-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.15rem;
+  min-width: 0;
+}
+
+.evidence-workspace .panel {
+  min-width: 0;
+}
+
+.evidence-nav,
+.evidence-actions,
+.evidence-case-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+
+.evidence-nav {
+  padding-block-end: .8rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.evidence-nav .pill,
+.evidence-filter .pill,
+.evidence-cell-actions .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+}
+
+.evidence-nav [aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-glow);
+}
+
+.evidence-filter {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(9rem, .45fr) auto;
+  align-items: end;
+  gap: .85rem;
+  margin-block-end: 1rem;
+}
+
+.evidence-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.evidence-filter label,
+.evidence-form label {
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.evidence-form .evidence-actions label {
+  flex: 1 1 13rem;
+}
+
+.evidence-form .evidence-actions {
+  align-items: end;
+}
+
+.evidence-filter :is(input, select),
+.evidence-form :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.evidence-form textarea {
+  min-height: 5.2rem;
+  resize: vertical;
+}
+
+.evidence-case-bar {
+  padding: .6rem 0;
+}
+
+.evidence-case-bar > div {
+  flex: 1 1 16rem;
+}
+
+.evidence-case-bar h2 {
+  margin: 0 0 .25rem;
+}
+
+.evidence-meta {
+  display: block;
+  margin-block-start: .25rem;
+  overflow-wrap: anywhere;
+}
+
+.evidence-workspace table td {
+  overflow-wrap: anywhere;
+}
+
+.evidence-cell-actions {
+  display: grid;
+  justify-items: start;
+  gap: .45rem;
+}
+
+.evidence-hash {
+  display: inline-block;
+  max-width: 28ch;
+  white-space: normal;
+  word-break: break-all;
+  padding-block-start: .4rem;
+}
+
+.evidence-workspace .table-wrap + .evidence-actions {
+  margin-block-start: .85rem;
+}
+
+@media (max-width: 680px) {
+  .evidence-filter {
+    grid-template-columns: 1fr;
+  }
+  .evidence-filter button {
+    justify-self: start;
+  }
+}

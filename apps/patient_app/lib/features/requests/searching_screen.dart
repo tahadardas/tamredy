@@ -35,6 +35,7 @@ class _SearchingScreenState extends State<SearchingScreen> {
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _elapsedSeconds++);
+      _onRequestsChanged();
     });
     _syncPollingToConnection();
     _connSub = widget.session.eventBus.connectionStateStream.listen((connected) {
@@ -73,7 +74,7 @@ class _SearchingScreenState extends State<SearchingScreen> {
 
   /// BUG-044: Idempotent route transition guard + full handling of assigned, open, recovery, and terminal states.
   void _onRequestsChanged() {
-    if (!mounted || _transitioned) return;
+    if (!mounted || _transitioned || ModalRoute.of(context)?.isCurrent != true) return;
     final req = widget.session.requests.requestById(widget.requestId);
     if (req == null) return;
     Widget? destination;

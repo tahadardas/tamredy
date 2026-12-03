@@ -2,6 +2,8 @@ import { createPrivateKey, randomUUID } from 'node:crypto';
 import { callIsRinging } from './call-delivery.ts';
 import jwt from 'jsonwebtoken';
 
+const PATIENT_PUSH_TYPES = new Set(['request.assigned', 'chat.message', 'call.incoming']);
+
 export type RecipientRole = 'PATIENT' | 'NURSE' | 'ADMIN' | 'CLINICAL_REVIEWER';
 export type TargetApp = 'PATIENT_APP' | 'NURSE_APP' | 'ADMIN_WEB';
 
@@ -55,6 +57,9 @@ export function pushCopy(
   role?: string,
 ): { title: string; body: string } | null {
   const effectiveRole = role ?? payload.recipientRole;
+  if ((effectiveRole === 'PATIENT' || payload.targetApp === 'PATIENT_APP') && !PATIENT_PUSH_TYPES.has(type)) {
+    return null;
+  }
 
   switch (type) {
     case 'winback.offer':
@@ -228,6 +233,15 @@ export class FcmClient {
   }
 
   async sendDetailed(deviceToken: string, msg: { title: string; body: string }, data: Record<string, string>): Promise<PushResponse> {
+    if (data.targetApp === 'PATIENT_APP') {
+      const subject = data.type === 'chat.message' ? data.messageId
+        : data.type === 'call.incoming' ? data.callId : data.assignmentId || data.requestId;
+      const tag = `${data.type}:${subject || data.eventId}`;
+      return this.post({ message: { token: deviceToken, notification: msg, data: { ...data, ...msg },
+        android: { priority: 'HIGH', notification: { tag } },
+        apns: { headers: { 'apns-priority': '10', 'apns-collapse-id': tag } },
+      } });
+    }
     return this.post({ message: { token: deviceToken, notification: msg, data, android: { priority: 'HIGH' }, apns: { headers: { 'apns-priority': '10' } } } });
   }
 
@@ -288,6 +302,7 @@ export interface OutboxEvent {
     proposalId?: string | null;
     callId?: string | null;
     conversationId?: string | null;
+    messageId?: string | null;
     entityVersion?: number | null;
     createdAt?: string | null;
     expiresAt?: string | null;
@@ -340,6 +355,7 @@ function buildFcmDataMap(e: OutboxEvent, userId: string, role?: string, targetAp
     offerId: p.offerId ? String(p.offerId) : '',
     proposalId: p.proposalId ? String(p.proposalId) : '',
     conversationId: p.conversationId ? String(p.conversationId) : '',
+    messageId: p.messageId ? String(p.messageId) : '',
     callId: p.callId ? String(p.callId) : '',
     entityVersion: p.entityVersion != null ? String(p.entityVersion) : '',
     sessionVersion: p.sessionVersion != null ? String(p.sessionVersion) : '',
@@ -370,8 +386,7 @@ export async function pushDeliverBatch(
     if (e.event_type === 'offer.created' && !open.has(e.payload.offerId ?? '')) return [];
     if (e.payload?.recipientRole === 'ADMIN' || e.payload?.targetApp === 'ADMIN_WEB') return [];
 
-    const copy = pushCopy(e.event_type, e.payload, e.payload?.recipientRole);
-    if (!copy) return [];
+    if (!pushCopy(e.event_type, e.payload, e.payload?.recipientRole)) return [];
     const users = [...new Set([...(e.payload.recipientUserIds ?? []), ...(e.payload.recipientUserId ? [e.payload.recipientUserId] : [])])];
     const alarm = alarmOn && ALARM_EVENT_TYPES.has(e.event_type);
     const expiresAt = e.payload.expiresAt ? new Date(e.payload.expiresAt) : null;
@@ -383,7 +398,6 @@ export async function pushDeliverBatch(
       user: u,
       recipientRole,
       targetApp,
-      copy,
       alarm,
       expiresAt,
       data: buildFcmDataMap(e, u, recipientRole, targetApp),
@@ -485,7 +499,8 @@ export async function pushDeliverBatch(
       if (!valid.rowCount) continue;
       const resolvedRole = item.recipientRole ?? dev.userRole ?? item.data.recipientRole ?? '';
       const eventType = item.data.type ?? '';
-      const copy = pushCopy(eventType, item.data, resolvedRole || undefined) ?? item.copy;
+      const copy = pushCopy(eventType, item.data, resolvedRole || undefined);
+      if (!copy) continue;
       const payloadData: Record<string, string> = {
         ...item.data,
         recipientRole: resolvedRole,

@@ -10,6 +10,7 @@ enum NurseReadinessState {
   locationRequired,
   locationStale,
   verificationRequired,
+  licenseExpired,
   skillsRequired,
   settlementBlocked,
   financialSetupRequired,
@@ -27,7 +28,9 @@ extension NurseReadinessStateX on NurseReadinessState {
       case NurseReadinessState.locationRequired:
         return 'حدّث موقعك لاستقبال الطلبات القريبة';
       case NurseReadinessState.verificationRequired:
-        return 'الترخيص بحاجة إلى اعتماد';
+        return 'يلزم اعتماد مهني سارٍ';
+      case NurseReadinessState.licenseExpired:
+        return 'انتهت صلاحية الترخيص';
       case NurseReadinessState.skillsRequired:
         return 'لم يتم اعتماد الخدمات التي تستطيع تنفيذها';
       case NurseReadinessState.connectionLost:
@@ -53,7 +56,9 @@ extension NurseReadinessStateX on NurseReadinessState {
       case NurseReadinessState.locationRequired:
         return 'فعّل الموقع الدقيق واسمح للتطبيق بتحديث GPS لحساب المسافة إلى الزيارة.';
       case NurseReadinessState.verificationRequired:
-        return 'حسابك أو وثيقة مزاولة المهنة بانتظار موافقة الإدارة للتحقق من الأهلية والترخيص.';
+        return 'راجع الإدارة للتحقق من اعتماد حسابك ووجود وثيقة مزاولة مهنة سارية.';
+      case NurseReadinessState.licenseExpired:
+        return 'راجع الإدارة لإضافة وثيقة مزاولة مهنة سارية واعتمادها.';
       case NurseReadinessState.skillsRequired:
         return 'يجب اعتماد خدمة تمريضية واحدة على الأقل من قبل الإدارة لتتمكن من تلقي عروضها.';
       case NurseReadinessState.connectionLost:
@@ -85,6 +90,7 @@ extension NurseReadinessStateX on NurseReadinessState {
       case NurseReadinessState.connectionLost:
         return const Color(0xFFD97706);
       case NurseReadinessState.verificationRequired:
+      case NurseReadinessState.licenseExpired:
       case NurseReadinessState.financialSetupRequired:
       case NurseReadinessState.settlementBlocked:
         return const Color(0xFFDC2626);
@@ -105,6 +111,7 @@ extension NurseReadinessStateX on NurseReadinessState {
       case NurseReadinessState.locationRequired:
         return Icons.location_off_rounded;
       case NurseReadinessState.verificationRequired:
+      case NurseReadinessState.licenseExpired:
         return Icons.verified_user_outlined;
       case NurseReadinessState.skillsRequired:
         return Icons.medical_services_outlined;
@@ -223,12 +230,12 @@ class AvailabilityManager extends ChangeNotifier {
       await syncNow();
     } on DioException catch (error) {
       _intentAvailable = false;
-      final data = error.response?.data;
-      final code = data is Map ? data['code'] : null;
+      final code = mapApiFailure(error).code;
       _state = switch (code) {
         'FINANCIAL_SETUP_REQUIRED' => NurseReadinessState.financialSetupRequired,
         'SETTLEMENT_REQUIRED' || 'LEGACY_RECONCILIATION_REQUIRED' => NurseReadinessState.settlementBlocked,
         'NURSE_NOT_VERIFIED' || 'LICENSE_NOT_VERIFIED' => NurseReadinessState.verificationRequired,
+        'LICENSE_EXPIRED' => NurseReadinessState.licenseExpired,
         _ => NurseReadinessState.offline,
       };
       notifyListeners();
@@ -453,6 +460,7 @@ class AvailabilityManager extends ChangeNotifier {
         'BUSY' => NurseReadinessState.busy,
         'LOCATION_REQUIRED' || 'LOCATION_INACCURATE' => NurseReadinessState.locationRequired,
         'LOCATION_STALE' => NurseReadinessState.locationStale,
+        'VERIFICATION_REQUIRED' when r['verified'] == true && r['licenseStatus'] == 'EXPIRED' => NurseReadinessState.licenseExpired,
         'VERIFICATION_REQUIRED' => NurseReadinessState.verificationRequired,
         'SKILLS_REQUIRED' => NurseReadinessState.skillsRequired,
         'FINANCIAL_SETUP_REQUIRED' => NurseReadinessState.financialSetupRequired,

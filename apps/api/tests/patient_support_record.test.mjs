@@ -6,6 +6,8 @@ import {PatientSupportService} from '../dist/chat/patient-support.service.js';
 import {PatientSupportController} from '../dist/chat/patient-support.controller.js';
 import {ChatService} from '../dist/chat/chat.service.js';
 import {ChatController} from '../dist/chat/chat.controller.js';
+import {TrustController} from '../dist/trust/trust.controller.js';
+import {TrustService} from '../dist/trust/trust.service.js';
 import {PatientRecordService} from '../dist/admin/patient-record.service.js';
 import {notifyMarketplaceNurses} from '../dist/marketplace/marketplace-notifications.js';
 
@@ -30,6 +32,7 @@ test('patient support, permissions, medical consent and actual receipts', async 
   const app = new ChatController(chat,support);
   const inbox = new PatientSupportController(support);
   const records = new PatientRecordService(db);
+  const trust = new TrustController(new TrustService(db));
 
   await t.test('unassigned conversation routes to support and is isolated from other accounts',async()=>{
     const opened = await app.openVisitConversation({user:{id:patient,role:'PATIENT'}},request.id);
@@ -65,6 +68,55 @@ test('patient support, permissions, medical consent and actual receipts', async 
     const event = await row('SELECT payload FROM outbox_events WHERE aggregate_id=$1',[request.id]);
     assert.equal(event.payload.recipientUserId,nurseUser);
     assert.equal('address' in event.payload,false);
+  });
+
+  await t.test('nurse support messages use the nurse inbox and remain private', async()=>{
+    const requestContext = {user:{id:nurseUser,role:'NURSE'}};
+    const thread = await inbox.open(requestContext);
+    assert.equal((await inbox.open(requestContext)).id,thread.id);
+    await assert.rejects(chat.getMessages(patient,thread.id),{status:403});
+    await chat.sendMessage(nurseUser,thread.id,{content:'لم يظهر الطلب لدي'});
+    const result = await support.inbox('1020103',1);
+    assert.equal(result.items[0].owner_role,'NURSE');
+    assert.equal(result.items[0].awaiting_reply,true);
+    await support.reply(admin,thread.id,'نراجع الطلب الآن',randomUUID());
+    assert.deepEqual((await support.messages(admin,thread.id)).items.map(m=>m.from_user),[true,false]);
+    const {payload} = await row('SELECT payload FROM outbox_events WHERE aggregate_id=$1',[thread.id]);
+    assert.equal(payload.recipientUserId,nurseUser);
+    assert.equal(payload.recipientRole,'NURSE');
+    assert.equal(payload.targetApp,'NURSE_APP');
+  });
+
+  await t.test('complaints are real, private to the reporter, idempotent and auditable', async()=>{
+    const context = (id,role) => ({user:{id,role}});
+    const details = {reportType:'CLINICAL_COMPLAINT',title:'متابعة الزيارة',description:'تأخر الموعد',
+      clientSubmissionId:randomUUID(),requestId:request.id};
+    assert.deepEqual((await trust.listReports(context(admin,'ADMIN'),undefined,undefined,'','1')).items,[]);
+    await assert.rejects(trust.submitReport(context(other,'PATIENT'),details),{status:404});
+    const complaint = await trust.submitReport(context(patient,'PATIENT'),details);
+    assert.equal((await trust.submitReport(context(patient,'PATIENT'),details)).id,complaint.id);
+    await assert.rejects(trust.submitReport(context(patient,'PATIENT'),{...details,title:'عنوان مختلف'}),{status:409});
+    assert.deepEqual((await trust.myReports(context(other,'PATIENT'))).items,[]);
+    assert.equal((await trust.myReports(context(patient,'PATIENT'))).items[0].id,complaint.id);
+    await assert.rejects(trust.listReports(context(patient,'PATIENT')),{status:403});
+    const reports = await trust.listReports(context(admin,'ADMIN'),'OPEN',undefined,'متابعة','1');
+    assert.equal(reports.items[0].reporter_name,'المريض أ');
+    assert.equal(reports.counts.open,1);
+    await assert.rejects(trust.triageReport(context(admin,'ADMIN'),complaint.id,{status:'RESOLVED'}),{status:400});
+    await trust.triageReport(context(admin,'ADMIN'),complaint.id,{status:'INVESTIGATING',expectedStatus:'OPEN'});
+    await assert.rejects(trust.triageReport(context(admin,'ADMIN'),complaint.id,{
+      status:'RESOLVED',expectedStatus:'OPEN',resolutionNote:'تم التحقق',
+    }),{status:409});
+    await trust.triageReport(context(admin,'ADMIN'),complaint.id,{
+      status:'RESOLVED',expectedStatus:'INVESTIGATING',resolutionNote:'تم التحقق',
+    });
+    assert.equal((await trust.myReports(context(patient,'PATIENT'))).items[0].status,'RESOLVED');
+    const retried = await trust.submitReport(context(patient,'PATIENT'),details);
+    assert.equal(retried.status,'RESOLVED');
+    assert.equal('resolution_note' in retried,false);
+    assert.equal((await row('SELECT resolved_by FROM user_reports WHERE id=$1',[complaint.id])).resolved_by,admin);
+    const audit = await row('SELECT count(*)::int AS count FROM audit_log WHERE target_id=$1',[complaint.id]);
+    assert.equal(audit.count,3);
   });
 
   await t.test('profile counts requests and distinguishes confirmed payments and evaluations', async()=>{

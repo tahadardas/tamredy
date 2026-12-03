@@ -212,7 +212,7 @@ class VisitWorkspaceScreen extends StatelessWidget {
                 onPressed: v.requestId == null
                     ? null
                     : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          MaterialPageRoute<bool>(
                             builder: (_) => NurseClinicalNotesScreen(
                               session: session,
                               requestId: v.requestId!,
@@ -286,6 +286,7 @@ class _CompletedCollectionViewState extends State<_CompletedCollectionView> {
     final tc = context.tamColors;
     final v = widget.session.visit;
     final bill = v.bill;
+    final reportVisitId = bill?.visitId;
     final paid = bill?.status == 'PAID';
 
     if (v.invoiceAbsent) {
@@ -386,11 +387,11 @@ class _CompletedCollectionViewState extends State<_CompletedCollectionView> {
             SoftButton('تحقق من الدفعة السابقة أو أعد المحاولة بالمفتاح نفسه',
               onPressed: () async => _showOutcome(await v.resumeCashCollection())),
           if (paid) ...[
-            SoftButton(
+            if (reportVisitId != null && reportVisitId.isNotEmpty) SoftButton(
               'كتابة تقرير ما بعد الزيارة (داخلي)',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => PostVisitReportScreen(session: widget.session),
+                  builder: (_) => PostVisitReportScreen(session: widget.session, visitId: reportVisitId),
                 ),
               ),
             ),

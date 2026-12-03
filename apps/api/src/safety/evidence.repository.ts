@@ -10,12 +10,52 @@ export class EvidenceRepository {
   transaction<T>(work: (client: PoolClient) => Promise<T>) { return this.db.transaction(work); }
 
   async exporter(client: PoolClient, actor: string) {
-    const direct = Boolean((await client.query(`SELECT g.user_id FROM safety_evidence_export_grants g JOIN users u ON u.id=g.user_id
+    return Boolean((await client.query(`SELECT g.user_id FROM safety_evidence_export_grants g JOIN users u ON u.id=g.user_id
       WHERE g.user_id=$1 AND g.revoked_at IS NULL AND u.status='ACTIVE' AND u.role IN ('ADMIN','CLINICAL_REVIEWER')
       FOR SHARE OF g`, [actor])).rowCount);
-    if (direct) return true;
-    const user = (await client.query(`SELECT role FROM users WHERE id=$1 AND status='ACTIVE'`, [actor])).rows[0];
-    return user?.role === 'ADMIN';
+  }
+
+  async candidates(client: PoolClient, actor: string, search: string) {
+    return (await client.query(`SELECT u.id,u.display_name AS name,u.role
+      FROM safety_evidence_export_grants g JOIN users u ON u.id=g.user_id
+      WHERE g.revoked_at IS NULL AND u.status='ACTIVE' AND u.role IN ('ADMIN','CLINICAL_REVIEWER')
+        AND u.id<>$1 AND ($2='' OR strpos(lower(coalesce(u.display_name,'')),lower($2))>0)
+      ORDER BY u.display_name,u.id LIMIT 50`,[actor,search])).rows;
+  }
+
+  async cases(client: PoolClient, actor: string, supervisor: boolean,
+    input: {id?: string; q?: string; state?: string; page?: number}) {
+    const limit = input.id ? 1 : 21;
+    return (await client.query(`SELECT c.id,c.state,c.opened_at,coalesce(al.kind,'SOS') AS kind,
+        CASE WHEN $2 THEN u.display_name END AS reporter_name
+      FROM safety_cases c
+      LEFT JOIN safety_alerts al ON al.id=c.alert_id
+      LEFT JOIN emergency_events ev ON ev.id=c.emergency_event_id
+      LEFT JOIN safety_sessions ss ON ss.id=al.session_id
+      LEFT JOIN request_assignments a ON a.id=ss.assignment_id
+      LEFT JOIN nurses n ON n.id=a.nurse_id
+      LEFT JOIN users u ON u.id=coalesce(ev.reporter_user_id,n.user_id)
+      WHERE ($2 OR EXISTS (
+        SELECT 1 FROM safety_evidence_approvals ea WHERE ea.case_id=c.id AND ea.exporter_id=$1
+      )) AND ($3::uuid IS NULL OR c.id=$3)
+      AND ($4='' OR strpos(c.id::text,lower($4))=1
+        OR ($2 AND strpos(lower(coalesce(u.display_name,'')),lower($4))>0))
+      AND ($5::text IS NULL OR c.state=$5)
+      ORDER BY c.opened_at DESC,c.id DESC LIMIT $6 OFFSET $7`,
+    [actor,supervisor,input.id ?? null,input.q ?? '',input.state ?? null,limit,((input.page ?? 1)-1)*20])).rows;
+  }
+
+  async approvals(client: PoolClient, actor: string, caseId: string, supervisor: boolean, page: number) {
+    return (await client.query(`SELECT a.id,a.exporter_id,u.display_name AS exporter_name,a.purpose,a.recipient,
+        a.case_reference,a.created_at,a.expires_at,e.id AS bundle_id,e.sha256,e.purged_at,
+        a.expires_at>statement_timestamp() AS current,
+        (g.revoked_at IS NULL AND u.status='ACTIVE' AND u.role IN ('ADMIN','CLINICAL_REVIEWER')) AS exporter_active
+      FROM safety_evidence_approvals a JOIN users u ON u.id=a.exporter_id
+      JOIN safety_evidence_export_grants g ON g.user_id=a.exporter_id
+      LEFT JOIN safety_evidence_exports e ON e.approval_id=a.id
+      WHERE a.case_id=$1 AND ($2 OR a.exporter_id=$3)
+      ORDER BY a.created_at DESC,a.id DESC LIMIT 21 OFFSET $4`,
+    [caseId,supervisor,actor,(page-1)*20])).rows;
   }
 
   async approve(client: PoolClient, caseId: string, actor: string, dto: {

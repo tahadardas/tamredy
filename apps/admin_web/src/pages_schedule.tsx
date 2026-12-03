@@ -86,7 +86,7 @@ export function AppointmentsSchedule({live}: {live: Live}) {
       <button className="pill" disabled={!result?.hasMore} onClick={() => setPage(n => n + 1)}>التالي</button>
     </div>
     {details && <Modal title={`تتبّع زيارة ${details.beneficiary_name}`} onClose={() => setDetails(undefined)}>
-      <RequestVisitRecord id={details.id}/>
+      <RequestVisitRecord key={details.id} id={details.id} onClosed={() => {refresh(n => n+1);void live.reload();}}/>
     </Modal>}
     {cancellation && <Modal title={`إلغاء موعد ${cancellation.visit.beneficiary_name}`} onClose={() => {if (!busy) setCancellation(undefined);}}>
       <label>سبب الإلغاء<textarea value={reason} maxLength={500} disabled={busy} onChange={e => setReason(e.target.value)}/></label>

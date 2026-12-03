@@ -73,7 +73,11 @@ export class AdminNursesController {
       : '';
     const rows = (await this.db.query(`SELECT n.id,n.nurse_no,u.display_name,u.phone_e164,u.status AS account_status,n.verified,n.work_status,coalesce(a.name_ar,n.area) AS area,g.name_ar AS governorate,n.governorate_id,n.area_id,n.specialty,n.created_at,
         (SELECT count(*)::int FROM nurse_documents d WHERE d.nurse_id=n.id AND d.deleted_at IS NULL) AS documents,
-        (SELECT review_status FROM nurse_credentials c WHERE c.nurse_id=n.id ORDER BY c.submitted_at DESC LIMIT 1) AS license_status,
+        (SELECT CASE WHEN c.approved AND c.expires_at > now() THEN 'APPROVED'
+                     WHEN c.approved THEN 'EXPIRED' ELSE c.review_status END
+         FROM nurse_credentials c WHERE c.nurse_id=n.id
+         ORDER BY (c.approved AND c.expires_at > now()) DESC, c.approved DESC, c.submitted_at DESC, c.id
+         LIMIT 1) AS license_status,
         (SELECT count(*)::int FROM nurse_skills k JOIN services s ON s.id=k.service_id WHERE k.nurse_id=n.id AND k.approved) AS skills,
         (SELECT round(avg(vr.stars)::numeric,1) FROM visit_reviews vr JOIN visits v ON v.id=vr.visit_id JOIN request_assignments a ON a.id=v.assignment_id WHERE a.nurse_id=n.id AND vr.reviewer_role='PATIENT') AS rating
       FROM nurses n JOIN users u ON u.id=n.user_id LEFT JOIN governorates g ON g.id=n.governorate_id LEFT JOIN areas a ON a.id=n.area_id
@@ -93,7 +97,9 @@ export class AdminNursesController {
     const { national_id_enc: _e, ...rest } = n;
     const [skills, creds, docs] = await Promise.all([
       this.db.query(`SELECT s.id,s.title_ar,s.code,s.price_amount,s.requires_prescription,coalesce(k.approved,false) AS approved FROM services s LEFT JOIN nurse_skills k ON k.service_id=s.id AND k.nurse_id=$1 ORDER BY s.sort_order,s.title_ar`, [id]),
-      this.db.query(`SELECT id,license_ref,doc_kind,expires_at,review_status,review_reason,approved,document_id,submitted_at FROM nurse_credentials WHERE nurse_id=$1 ORDER BY submitted_at DESC`, [id]),
+      this.db.query(`SELECT id,license_ref,doc_kind,expires_at,review_status,review_reason,approved,document_id,submitted_at,
+        (approved AND expires_at <= now()) AS approval_expired
+        FROM nurse_credentials WHERE nurse_id=$1 ORDER BY submitted_at DESC`, [id]),
       this.db.query(`SELECT id,kind,title,original_name,mime,size_bytes,expires_at,created_at FROM nurse_documents WHERE nurse_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC`, [id]),
     ]);
     return { ...rest, nationalIdMasked: maskId(nid), skills: skills.rows, credentials: creds.rows, documents: docs.rows };

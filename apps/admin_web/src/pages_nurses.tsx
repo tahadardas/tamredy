@@ -7,7 +7,7 @@ import {Panel, Table} from './ui';
 import {Modal, Secret, fmtDate, openProtected, useBusy} from './widgets';
 
 const KIND: Record<string, string> = {LICENSE: 'رخصة', PRACTICE_CERT: 'شهادة مزاولة المهنة', ID: 'هوية', DEGREE: 'شهادة', PHOTO: 'صورة', OTHER: 'أخرى'};
-const LIC: Record<string, [string, string]> = {PENDING: ['بانتظار الاعتماد', 'warn'], APPROVED: ['معتمدة', ''], REJECTED: ['مرفوضة', 'bad'], NEEDS_INFO: ['تحتاج معلومات', 'warn']};
+const LIC: Record<string, [string, string]> = {PENDING: ['بانتظار الاعتماد', 'warn'], APPROVED: ['معتمدة وسارية', ''], EXPIRED: ['منتهية الصلاحية', 'bad'], REJECTED: ['مرفوضة', 'bad'], NEEDS_INFO: ['تحتاج معلومات', 'warn']};
 const empty = {phone: '', displayName: '', nurseNo: '', governorateId: '', areaId: '', specialty: '', nationalId: '', notes: ''};
 type Gov = {id: string; name: string; areas: {id: string; name: string}[]};
 function useRegions() {
@@ -171,7 +171,7 @@ function Detail({id, onClose, onChanged}: {id: string; onClose: () => void; onCh
     </>}
     {tab === 'finance' && <NurseFinancialAccounts nurseId={id}/>}
     {tab === 'docs' && <Documents nurseId={id} docs={p.documents} reload={async () => { await load(); onChanged(); }}/>}
-    {tab === 'lic' && <Table head={['النوع', 'رقم الوثيقة', 'تنتهي', 'الحالة', 'ملاحظة']} rows={p.credentials.map((c: any) => [KIND[c.doc_kind] ?? 'رخصة', c.license_ref, fmtDate(c.expires_at), LIC[c.review_status]?.[0] ?? c.review_status, c.review_reason ?? '—'])}/>}
+    {tab === 'lic' && <Table head={['النوع', 'رقم الوثيقة', 'تنتهي', 'الحالة', 'ملاحظة']} rows={p.credentials.map((c: any) => [KIND[c.doc_kind] ?? 'رخصة', c.license_ref, fmtDate(c.expires_at), c.approval_expired ? LIC.EXPIRED[0] : LIC[c.review_status]?.[0] ?? c.review_status, c.review_reason ?? '—'])}/>}
   </Modal>;
 }
 

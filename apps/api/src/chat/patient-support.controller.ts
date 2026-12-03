@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { IsString, IsUUID, MaxLength } from 'class-validator';
-import { AuthGuard, type AuthRequest, requireRole } from '../auth/auth.guard.js';
+import { AuthGuard, type AuthRequest, requireAnyRole, requireRole } from '../auth/auth.guard.js';
 import { PatientSupportService } from './patient-support.service.js';
 
 class SupportReplyDto {
@@ -13,7 +13,7 @@ export class PatientSupportController {
   constructor(private readonly support: PatientSupportService) {}
 
   @Post('conversations/support') open(@Request() r: AuthRequest) {
-    requireRole(r.user!, 'PATIENT');
+    requireAnyRole(r.user!, ['PATIENT','NURSE']);
     return this.support.open(r.user!.id);
   }
 

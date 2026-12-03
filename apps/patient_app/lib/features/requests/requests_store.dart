@@ -440,20 +440,29 @@ class RequestsStore extends ChangeNotifier {
     final signature = '$requestId:$proposalId:$effReqVer:$effPropVer';
     final idemKey = _proposalAcceptKeys.putIfAbsent(signature, () => api.newIdempotencyKey());
     try {
-      await api.acceptProposal(
+      final result = await api.acceptProposal(
         requestId,
         proposalId,
         requestVersion: effReqVer,
         proposalVersion: effPropVer,
         idempotencyKey: idemKey,
       );
+      final assignmentId = result['assignmentId'];
+      if (result['assigned'] != true || result['requestId'] != requestId ||
+          result['proposalId'] != proposalId || assignmentId is! String || assignmentId.isEmpty) {
+        throw const ApiFailure(kind: ApiErrorKind.conflict, messageAr: 'تعذر تأكيد اختيار الممرض لهذا الطلب. راجع العرض ثم أعد المحاولة.');
+      }
       _proposalAcceptKeys.remove(signature);
       await Future.wait([loadRequestDetail(requestId, force: true), refreshActiveOnly()]);
       return true;
     } catch (e) {
       // On version conflict, refresh request & proposals immediately so patient reviews updated offer
       if (e is ApiFailure && e.kind == ApiErrorKind.conflict) {
-        await Future.wait([loadRequestDetail(requestId, force: true), loadProposals(requestId)]);
+        try {
+          await Future.wait([loadRequestDetail(requestId, force: true), loadProposals(requestId)]);
+        } catch (_) {
+          debugPrint('Could not refresh the proposal after a rejected acceptance.');
+        }
       }
       rethrow;
     }

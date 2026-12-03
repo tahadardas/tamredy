@@ -403,14 +403,26 @@ test('Guardian binds sessions to the assigned nurse and stores immutable points 
   });
   const evidence = new EvidenceService(new EvidenceRepository(adapter), grants);
   const separate = await makeUser('evidence-staff','CLINICAL_REVIEWER');
+  await db.query("UPDATE users SET display_name='موظف الأدلة' WHERE id=$1",[separate]);
   await db.query('INSERT INTO safety_evidence_export_grants(user_id,granted_by) VALUES($1,$2)', [separate,supervisor]);
+  await assert.rejects(evidence.permissions(ungrantedReviewer), {status:403});
+  await assert.rejects(evidence.caseWorkspace(separate,entry.id,1), {status:404});
+  assert.deepEqual((await evidence.candidates(supervisor,'الأدلة')).map(row => row.id),[separate]);
+  assert.deepEqual((await evidence.workspace(supervisor,{q:entry.id.slice(0,8),page:1})).items.map(row => row.id),[entry.id]);
   const approval = await evidence.approve(supervisor,entry.id, {
     exporterId: separate, purpose: 'مراجعة الحادثة', recipient: 'جهة مراجعة معتمدة',
   });
   await assert.rejects(evidence.generate(ungrantedReviewer,entry.id,approval.id), {status: 403});
-  await assert.rejects(evidence.generate(supervisor,entry.id,approval.id), {status: 404});
+  await assert.rejects(evidence.generate(supervisor,entry.id,approval.id), {status: 403});
+  const supervisorView = await evidence.caseWorkspace(supervisor,entry.id,1);
+  assert.equal(supervisorView.approvals[0].canGenerate,false);
+  const exporterView = await evidence.caseWorkspace(separate,entry.id,1);
+  assert.equal(exporterView.report.reporter_name,null);
+  assert.equal(exporterView.approvals[0].canGenerate,true);
+  assert.equal(exporterView.approvals[0].canDownload,false);
   const exported = await evidence.generate(separate,entry.id,approval.id);
   assert.equal((await evidence.generate(separate,entry.id,approval.id)).id,exported.id);
+  assert.equal((await evidence.caseWorkspace(separate,entry.id,1)).approvals[0].canDownload,true);
   const bytes = await evidence.download(separate,exported.id);
   assert.equal(createHash('sha256').update(bytes).digest('hex'),exported.sha256);
   const envelope = JSON.parse(bytes);
@@ -423,6 +435,7 @@ test('Guardian binds sessions to the assigned nurse and stores immutable points 
   assert.equal((await db.query("SELECT id FROM audit_log WHERE action='safety.evidence_downloaded'")).rows.length,1);
   await db.query('UPDATE safety_evidence_export_grants SET revoked_at=now() WHERE user_id=$1',[separate]);
   await assert.rejects(evidence.download(separate,exported.id), {status: 403});
+  await assert.rejects(evidence.caseWorkspace(separate,entry.id,1), {status:403});
 
   const retention = new RetentionService(adapter,grants);
   assert.equal(await runSafetyRetention(pool),false);

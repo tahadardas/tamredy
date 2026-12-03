@@ -149,12 +149,12 @@ export class ChatService {
 
     if (beforeId) {
       params.push(beforeId);
-      query += ` AND m.created_at < (SELECT created_at FROM chat_messages WHERE id = $2)`;
+      query += ` AND (m.created_at,m.id) < (SELECT created_at,id FROM chat_messages WHERE id = $2 AND conversation_id = $1)`;
       params.push(clampedLimit);
-      query += ` ORDER BY m.created_at DESC LIMIT $3`;
+      query += ` ORDER BY m.created_at DESC,m.id DESC LIMIT $3`;
     } else {
       params.push(clampedLimit);
-      query += ` ORDER BY m.created_at DESC LIMIT $2`;
+      query += ` ORDER BY m.created_at DESC,m.id DESC LIMIT $2`;
     }
 
     const res = await this.db.query(query, params);

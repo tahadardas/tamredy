@@ -1,122 +1,87 @@
-import {useState, type FormEvent} from 'react';
-import {api, getJson, msgOf, sendJson} from './session';
+import {useEffect, useState} from 'react';
+import {getJson, msgOf} from './session';
+import {Chip, Icon, Notice, Panel, Table} from './ui';
+import {EvidenceCase, caseKinds, caseStates, evidenceDate, type EvidenceWorkspace} from './safety_evidence_case';
+import {SafetyRetentionPolicy} from './safety_retention_policy';
+import './safety_evidence.css';
 
-type Hold = {id: string; reference: string; reason: string; released_at: string | null};
-type Policy = {policy: {point_days: number; export_days: number} | null; recentRuns: {point_count: number; export_count: number; ran_at: string}[]};
-type Evidence = {id: string; sha256: string};
+const root = '/v1/admin/safety';
 
 export function SafetyEvidence() {
-  const [caseId, setCaseId] = useState('');
-  const [exporterId, setExporterId] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [recipient, setRecipient] = useState('');
-  const [reference, setReference] = useState('');
-  const [approvalId, setApprovalId] = useState('');
-  const [bundle, setBundle] = useState<Evidence>();
-  const [holds, setHolds] = useState<Hold[]>([]);
-  const [reason, setReason] = useState('');
-  const [policy, setPolicy] = useState<Policy>();
-  const [pointDays, setPointDays] = useState('');
-  const [exportDays, setExportDays] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const validCase = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId.trim());
+  const [workspace,setWorkspace] = useState<EvidenceWorkspace>();
+  const [tab,setTab] = useState<'reports'|'retention'>('reports');
+  const [selected,setSelected] = useState<string>();
+  const [input,setInput] = useState('');
+  const [query,setQuery] = useState('');
+  const [filter,setFilter] = useState('');
+  const [page,setPage] = useState(1);
+  const [revision,refresh] = useState(0);
+  const [loading,setLoading] = useState(true);
+  const [error,setError] = useState('');
 
-  async function run(work: () => Promise<void>) {
-    if (busy) return;
-    setBusy(true);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
     setError('');
-    try { await work(); }
-    catch (error) { setError(msgOf(error)); }
-    finally { setBusy(false); }
-  }
+    const params = new URLSearchParams({q:query,state:filter,page:String(page)});
+    getJson(`${root}/evidence/workspace?${params}`).then(result => {
+      if (active) setWorkspace(result);
+    }).catch(error => {
+      if (active) {setWorkspace(undefined);setError(msgOf(error));}
+    }).finally(() => {if (active) setLoading(false);});
+    return () => {active = false;};
+  }, [query,filter,page,revision]);
 
-  function submit(event: FormEvent, work: () => Promise<void>) {
-    event.preventDefault();
-    void run(work);
-  }
-
-  async function loadHolds() {
-    setHolds(await getJson(`/v1/admin/safety/events/${caseId.trim()}/legal-holds`));
-  }
-
-  async function loadPolicy() {
-    const result = await getJson('/v1/admin/safety/retention-policy') as Policy;
-    setPolicy(result);
-    setPointDays(result.policy ? String(result.policy.point_days) : '');
-    setExportDays(result.policy ? String(result.policy.export_days) : '');
-  }
-
-  return <section aria-label="الأدلة والحفظ القانوني">
-    {error && <p role="alert">{error}</p>}
-    <label>معرّف البلاغ <input dir="ltr" disabled={busy} value={caseId} onChange={event => {
-      setCaseId(event.currentTarget.value); setHolds([]); setBundle(undefined); setApprovalId('');
-    }} /></label>
-    <form className="card" onSubmit={event => submit(event, async () => {
-      const approval = await sendJson('POST', `/v1/admin/safety/events/${caseId.trim()}/export-approvals`, {
-        exporterId: exporterId.trim(), purpose: purpose.trim(), recipient: recipient.trim(),
-      });
-      setApprovalId(approval.id);
-    })}>
-      <h2>الموافقة على تصدير الأدلة</h2>
-      <label>معرّف موظف التصدير <input dir="ltr" required disabled={busy} value={exporterId} onChange={e => setExporterId(e.currentTarget.value)} /></label>
-      <label>الغرض <input required maxLength={240} disabled={busy} value={purpose} onChange={e => setPurpose(e.currentTarget.value)} /></label>
-      <label>الجهة المستلمة <input required maxLength={160} disabled={busy} value={recipient} onChange={e => setRecipient(e.currentTarget.value)} /></label>
-      <button className="pill" disabled={busy || !validCase}>تسجيل الموافقة</button>
-    </form>
-    <form className="card" onSubmit={event => submit(event, async () => {
-      setBundle(await sendJson('POST', `/v1/admin/safety/events/${caseId.trim()}/export`, {approvalId: approvalId.trim()}));
-    })}>
-      <h2>حزمة الأدلة</h2>
-      <label>معرّف الموافقة <input dir="ltr" required disabled={busy} value={approvalId} onChange={e => {setApprovalId(e.currentTarget.value); setBundle(undefined);}} /></label>
-      <button className="pill" disabled={busy || !validCase}>إنشاء الحزمة</button>
-      {bundle && <>
-        <p>SHA-256 <bdi>{bundle.sha256}</bdi></p>
-        <button className="pill" type="button" disabled={busy} onClick={() => void run(async () => {
-          const response = await api(`/v1/admin/safety/exports/${bundle.id}`);
-          if (!response.ok) throw new Error('تعذر تنزيل الحزمة. تحقق من الصلاحية وسريان الموافقة.');
-          const url = URL.createObjectURL(await response.blob());
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `guardian-evidence-${bundle.id}.json`;
-          link.click();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        })}>تنزيل الحزمة</button>
-      </>}
-    </form>
-    <form className="card" onSubmit={event => submit(event, async () => {
-      await sendJson('POST', `/v1/admin/safety/events/${caseId.trim()}/legal-holds`, {reason: reason.trim(), reference: reference.trim()});
-      setReason(''); setReference(''); await loadHolds();
-    })}>
-      <h2>الحفظ القانوني للبلاغ</h2>
-      <button className="pill" type="button" disabled={busy || !validCase} onClick={() => void run(loadHolds)}>عرض السجل</button>
-      <label>مرجع الحفظ <input maxLength={120} disabled={busy} value={reference} onChange={e => setReference(e.currentTarget.value)} /></label>
-      <label>سبب الإجراء <input maxLength={240} disabled={busy} value={reason} onChange={e => setReason(e.currentTarget.value)} /></label>
-      <button className="pill" disabled={busy || !validCase || !reason.trim() || !reference.trim()}>تفعيل الحفظ</button>
-      {holds.map(hold => <p key={hold.id}>{hold.reference} · {hold.reason} · {hold.released_at ? 'منتهٍ' : 'نشط'}
-        {!hold.released_at && <button className="pill" type="button" disabled={busy || !reason.trim()} onClick={() => {
-          if (!window.confirm('إنهاء الحفظ القانوني لهذا البلاغ؟')) return;
-          void run(async () => {
-            await sendJson('POST', `/v1/admin/safety/events/${caseId.trim()}/legal-holds/${hold.id}/release`, {reason: reason.trim()});
-            setReason(''); await loadHolds();
-          });
-        }}>إنهاء الحفظ</button>}
-      </p>)}
-    </form>
-    <form className="card" onSubmit={event => submit(event, async () => {
-      if (!window.confirm('حفظ مدد الاحتفاظ الجديدة؟')) return;
-      await sendJson('POST', '/v1/admin/safety/retention-policy', {pointDays: Number(pointDays), exportDays: Number(exportDays)});
-      await loadPolicy();
-    })}>
-      <h2>سياسة الاحتفاظ</h2>
-      <button className="pill" type="button" disabled={busy} onClick={() => void run(loadPolicy)}>عرض السياسة وسجل التنفيذ</button>
-      {policy && <>
-        {!policy.policy && <p>لا توجد سياسة احتفاظ مسجلة.</p>}
-        <label>مدة GPS بالأيام <input type="number" min="1" max="365" required disabled={busy} value={pointDays} onChange={e => setPointDays(e.currentTarget.value)} /></label>
-        <label>مدة حزم الأدلة بالأيام <input type="number" min="1" max="365" required disabled={busy} value={exportDays} onChange={e => setExportDays(e.currentTarget.value)} /></label>
-        <button className="pill" disabled={busy}>حفظ السياسة</button>
-        {policy.recentRuns.map((row, i) => <p key={i}>{new Date(row.ran_at).toLocaleString('ar-SY', {timeZone:'Asia/Damascus'})} · نقاط {row.point_count} · حزم {row.export_count}</p>)}
-      </>}
-    </form>
+  return <section className="evidence-workspace" aria-label="الأدلة والحفظ القانوني">
+    {workspace?.supervisor && <div className="evidence-nav" role="group" aria-label="أقسام الأدلة والحفظ">
+      <button className="pill" aria-pressed={tab === 'reports'} onClick={() => setTab('reports')}>
+        <Icon name="doc" size={16}/> البلاغات والأدلة
+      </button>
+      <button className="pill" aria-pressed={tab === 'retention'} onClick={() => setTab('retention')}>
+        <Icon name="clock" size={16}/> سياسة الاحتفاظ
+      </button>
+    </div>}
+    {error && <Notice tone="danger"><span role="alert">{error}</span> <button className="pill" onClick={() => refresh(n => n+1)}>إعادة المحاولة</button></Notice>}
+    {tab === 'retention' && workspace?.supervisor
+      ? <SafetyRetentionPolicy/>
+      : selected && workspace ? <EvidenceCase key={selected} id={selected} access={workspace} onBack={() => {
+        setSelected(undefined);
+        refresh(n => n+1);
+      }}/>
+      : <Panel title={workspace?.supervisor ? 'اختيار بلاغ' : 'بلاغات التصدير المسندة إليك'}
+          subtitle="افتح البلاغ لعرض الموافقات والحزم الخاصة به.">
+        <form className="evidence-filter" role="search" onSubmit={event => {
+          event.preventDefault();setPage(1);setQuery(input.trim());
+        }}>
+          <label>البحث عن بلاغ
+            <input type="search" value={input} maxLength={100} onChange={event => setInput(event.currentTarget.value)}
+              placeholder={workspace?.supervisor ? 'الاسم أو رقم البلاغ' : 'رقم البلاغ'}/>
+          </label>
+          <label>الحالة
+            <select value={filter} onChange={event => {setPage(1);setFilter(event.currentTarget.value);}}>
+              <option value="">كل الحالات</option>
+              {Object.entries(caseStates).map(([key,label]) => <option value={key} key={key}>{label}</option>)}
+            </select>
+          </label>
+          <button type="submit" className="pill on"><Icon name="search" size={16}/> بحث</button>
+        </form>
+        {loading ? <p role="status">جارٍ تحميل البلاغات…</p> : workspace && <>
+          <Table head={['البلاغ','الحالة','تاريخ الفتح','']} emptyMessage="لا توجد بلاغات مطابقة."
+            rows={workspace.items.map(report => [
+              <div key={report.id}><strong>{caseKinds[report.kind] ?? report.kind}</strong>
+                <small className="evidence-meta"><bdi>#{report.id.slice(0,8)}</bdi>{report.reporter_name && ` · ${report.reporter_name}`}</small></div>,
+              <Chip tone={report.state === 'RESOLVED' ? 'success' : report.state === 'ESCALATED' ? 'danger' : 'info'}>
+                {caseStates[report.state] ?? report.state}
+              </Chip>,
+              evidenceDate(report.opened_at),
+              <button type="button" className="pill" onClick={() => setSelected(report.id)}>فتح البلاغ</button>,
+            ])}/>
+          {(page>1 || workspace.hasMore) && <div className="evidence-actions">
+            <button type="button" className="pill" disabled={page<=1} onClick={() => setPage(n => n-1)}>السابق</button>
+            <span>صفحة {page}</span>
+            <button type="button" className="pill" disabled={!workspace.hasMore} onClick={() => setPage(n => n+1)}>التالي</button>
+          </div>}
+        </>}
+      </Panel>}
   </section>;
 }

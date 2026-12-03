@@ -3,6 +3,7 @@ import type { Live } from './pages';
 import { Notice, Panel, AeroHero } from './ui';
 import { Modal } from './widgets';
 import { msgOf } from './session';
+import { RequestVisitRecord } from './request_visit_record';
 
 export function DispatchMonitor({ live }: { live: Live }) {
   const [data, setData] = useState<any>(null);
@@ -414,6 +415,11 @@ export function DispatchMonitor({ live }: { live: Live }) {
                 </div>
               </div>
             )}
+          <RequestVisitRecord key={selectedRequestId} id={selectedRequestId} onClosed={() => {
+            void inspectRequest(selectedRequestId);
+            void load();
+            void live.reload();
+          }}/>
         </Modal>
       )}
     </div>

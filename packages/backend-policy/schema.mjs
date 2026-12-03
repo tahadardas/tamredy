@@ -96,7 +96,9 @@ export const requiredMigrations = Object.freeze([
   "101_rc6_assignment_travel_distance.sql",
   "102_rc6_location_payload_identity.sql",
   "103_rc6_offer_revision_lock_order.sql",
-  "104_rc6_offer_revision_read_model.sql"
+  "104_rc6_offer_revision_read_model.sql",
+  "107_admin_stalled_request_closure.sql",
+  "108_support_complaints_workspace.sql"
 ]);
 export function missingMigrations(applied) {
   const names = new Set(applied);

@@ -8,6 +8,7 @@ import type { CancelRequestDto } from './cancel-request.dto.js';
 import { closeOpenOffers } from '../dispatch/offer-outbox.js';
 import { transitionRequest } from './request-lifecycle.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
+import { closeVisitSafetySessions } from './visit-safety-closure.js';
 
 type Evidence = {
   status: string;
@@ -41,6 +42,7 @@ interface AdministrativeCancellationInput {
   reason: string;
   expectedVersion: number;
   idempotencyKey: string;
+  stalledRequest?: true;
 }
 
 type CancellationPolicy =
@@ -66,7 +68,8 @@ async function executeCancellation(
 ) {
   const {actor}=policy;
   const administrative=actor==='ADMIN';
-  const releaseReason=administrative?'ADMIN_CANCELLED':'PATIENT_CANCELLED';
+  const stalled=policy.actor==='ADMIN' && policy.dto.stalledRequest===true;
+  const releaseReason=stalled?'ADMIN_STALLED_REQUEST_CLOSED':administrative?'ADMIN_CANCELLED':'PATIENT_CANCELLED';
   const request = (await client.query(`SELECT id,status,version,search_max_heartbeat_seconds,currency_code,requester_user_id
     FROM care_requests WHERE id=$1 AND ($2::uuid IS NULL OR requester_user_id=$2) FOR UPDATE`,
   [requestId,administrative?null:userId])).rows[0];
@@ -86,7 +89,8 @@ async function executeCancellation(
   const acknowledged = patient?.policyAcknowledged===true;
   const expectedVersion=policy.dto.expectedVersion;
   const requestDigest=[requestId,reason,note,expectedVersion??null,acknowledged];
-  const digest = createHash('sha256').update(JSON.stringify(administrative?[actor,...requestDigest]:requestDigest)).digest('hex');
+  const digest = createHash('sha256').update(JSON.stringify(stalled?[releaseReason,...requestDigest]:
+    administrative?[actor,...requestDigest]:requestDigest)).digest('hex');
 
   const previous = (await client.query(`SELECT c.*,
       coalesce(change.previous_classification,c.classification) AS original_classification,
@@ -103,12 +107,15 @@ async function executeCancellation(
     if (!legacy) conflict('REQUEST_ALREADY_CANCELLED');
     return {requestId, status: 'CANCELLED', replayed: true};
   }
-  if (administrative && ['EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED'].includes(request.status)) {
+  if (stalled && !['ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED'].includes(request.status)) {
+    conflict('STALLED_REQUEST_STATE_INVALID');
+  }
+  if (administrative && !stalled && ['EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED'].includes(request.status)) {
     conflict('SCHEDULE_VISIT_IN_PROGRESS');
   }
-  if (request.status === 'ARRIVED') conflict('ARRIVAL_REVIEW_REQUIRED');
-  if (request.status === 'IN_SERVICE') conflict('EARLY_TERMINATION_REQUIRED');
-  if (!['SCHEDULED', 'OFFERING', 'OPEN_FOR_PROPOSALS', 'AWAITING_RECOVERY_CHOICE', 'ASSIGNED', 'EN_ROUTE', 'UNFULFILLED'].includes(request.status)) {
+  if (!stalled && request.status === 'ARRIVED') conflict('ARRIVAL_REVIEW_REQUIRED');
+  if (!stalled && request.status === 'IN_SERVICE') conflict('EARLY_TERMINATION_REQUIRED');
+  if (!stalled && !['SCHEDULED', 'OFFERING', 'OPEN_FOR_PROPOSALS', 'AWAITING_RECOVERY_CHOICE', 'ASSIGNED', 'EN_ROUTE', 'UNFULFILLED'].includes(request.status)) {
     conflict('REQUEST_CANNOT_BE_CANCELLED');
   }
   if (expectedVersion !== undefined && expectedVersion !== request.version) {
@@ -123,6 +130,7 @@ async function executeCancellation(
     nurseUserId = nurse.rows[0]?.user_id;
     await client.query('SELECT id FROM request_assignments WHERE id=$1 FOR UPDATE', [assignment.id]);
   }
+  if (stalled) await prepareStalledRequestClosure(client, requestId);
 
   // PostgreSQL captures one decision time after all contested locks have been acquired.
   const snapshot = (await client.query(`WITH decision AS (SELECT statement_timestamp() AS at)
@@ -168,7 +176,7 @@ async function executeCancellation(
     WHERE request_id=$1 AND status='PENDING'`, [requestId, snapshot.cancelled_at]);
   await new FinancialReservationsService().releaseForRequest(client, requestId, administrative?'ADMIN_RESOLUTION':'PATIENT_CANCELLED',userId,assignment?.id);
   if (assignment) {
-    const pause=request.status==='EN_ROUTE' && (await client.query(
+    const pause=!administrative && request.status==='EN_ROUTE' && (await client.query(
       "SELECT value->>'pauseAfterTravelCancellation' = 'true' AS enabled FROM app_settings WHERE key='dispatch'",
     )).rows[0]?.enabled===true;
     await workStatus.restore(client,assignment.nurse_id,pause);
@@ -188,13 +196,15 @@ async function executeCancellation(
     metadata: { reasonCode: recordedReason, classification },
   });
   await client.query(`UPDATE care_requests SET marketplace_status='CANCELLED',
-    closed_at=coalesce(closed_at,$2),close_reason=coalesce(close_reason,'CANCELLED') WHERE id=$1`,
-  [requestId, snapshot.cancelled_at]);
+    closed_at=CASE WHEN $3 THEN $2::timestamptz ELSE coalesce(closed_at,$2::timestamptz) END,
+    close_reason=CASE WHEN $3 THEN 'CANCELLED' ELSE coalesce(close_reason,'CANCELLED') END WHERE id=$1`,
+  [requestId, snapshot.cancelled_at, stalled]);
   await client.query(`INSERT INTO request_events(request_id,actor_user_id,event_type)
     VALUES($1,$2,'request.cancelled')`, [requestId,userId]);
   await client.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
     VALUES($1,'request.cancelled','care_request',$2,$3::jsonb)`,
-  [userId,requestId,JSON.stringify({cancelledBy:actor,reasonCode:recordedReason,administrativeReason:administrative?note:undefined})]);
+  [userId,requestId,JSON.stringify({cancelledBy:actor,reasonCode:recordedReason,
+    administrativeReason:administrative?note:undefined,stalledRequest:stalled||undefined})]);
   await client.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload)
     VALUES('request.cancelled',$1,$2::jsonb)`, [requestId, JSON.stringify(buildNotificationPayload({
     eventType: 'request.cancelled',
@@ -221,4 +231,24 @@ async function executeCancellation(
     }))]);
   }
   return response(written.rows[0], false);
+}
+
+async function prepareStalledRequestClosure(client: PoolClient, requestId: string) {
+  const evidence = (await client.query(`
+    SELECT
+      EXISTS (SELECT 1 FROM care_requests WHERE id=$1 AND (billed_at IS NOT NULL OR paid_at IS NOT NULL
+        OR amount_due IS NOT NULL OR payment_status IN ('DUE','PARTIAL','PAID')))
+      OR EXISTS (SELECT 1 FROM invoices WHERE request_id=$1)
+      OR EXISTS (SELECT 1 FROM care_request_items WHERE request_id=$1
+        AND (item_status='COMPLETED' OR performed_quantity>0))
+      OR EXISTS (SELECT 1 FROM request_assignments a JOIN visits v ON v.assignment_id=a.id
+        WHERE a.request_id=$1 AND (v.outcome='COMPLETED'
+          OR EXISTS (SELECT 1 FROM cash_collections cc WHERE cc.visit_id=v.id))) AS has_service_or_bill
+  `, [requestId])).rows[0];
+  if (evidence.has_service_or_bill) conflict('STALLED_REQUEST_REQUIRES_SERVICE_OR_BILL_REVIEW');
+
+  await closeVisitSafetySessions(client,requestId);
+  await client.query(`UPDATE visits v SET completed_at=now(), outcome='NOT_PERFORMED'
+    FROM request_assignments a WHERE a.id=v.assignment_id AND a.request_id=$1
+    AND v.completed_at IS NULL AND v.outcome IS NULL`, [requestId]);
 }

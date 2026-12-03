@@ -24,7 +24,12 @@ test('copy never contains personal data and unknown events are silent', () => {
   assert.ok(pushCopy('offer.created', {}, 'NURSE'));
   assert.equal(pushCopy('offer.created', {}, 'PATIENT'), null);
   assert.equal(pushCopy('marketplace.proposal.created', {}, 'NURSE'), null);
-  assert.ok(pushCopy('marketplace.proposal.created', {}, 'PATIENT'));
+  for (const type of ['request.created', 'marketplace.proposal.created', 'visit.arrive', 'payment.paid']) {
+    assert.equal(pushCopy(type, {}, 'PATIENT'), null);
+  }
+  for (const type of ['request.assigned', 'chat.message', 'call.incoming']) {
+    assert.ok(pushCopy(type, {}, 'PATIENT'));
+  }
   assert.equal(pushCopy('test.unknown'), null);
   for (const t of ['offer.created', 'request.assigned', 'visit.depart', 'visit.arrive', 'visit.complete', 'request.unfulfilled'])
     assert.doesNotMatch(JSON.stringify(pushCopy(t)), /\d{4}|شارع|عنوان/);
@@ -69,7 +74,7 @@ test('push delivery enforces role/app isolation, active_status filtering, full e
   await pg.query(`INSERT INTO device_tokens(user_id,token,platform,app_type,role,active_status,session_id) VALUES
     ($1,'unbound','android','PATIENT_APP','PATIENT','ACTIVE',NULL),
     ($1,'foreign-session','android','PATIENT_APP','PATIENT','ACTIVE',$2)`,[U1,U2]);
-  await pg.query("INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES ('request.assigned',$1,'{}'),('visit.arrive',$2,'{}')", [U1, U2]);
+  await pg.query("INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES ('request.assigned',$1,'{}'),('chat.message',$2,'{}')", [U1, U2]);
   let tokenQueries = 0;
   const db = { query: (s, p) => {
     if (s.includes('FROM device_tokens dt')) tokenQueries++;
@@ -78,7 +83,7 @@ test('push delivery enforces role/app isolation, active_status filtering, full e
   const f = fakeFetch(t => t === 'dead' ? 404 : 200);
   const res = await pushDeliverBatch(db, new FcmClient(sa, f), [
     { id: 1, event_type: 'request.assigned', payload: { recipientUserId: U1, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', requestId: 'r1' } },
-    { id: 2, event_type: 'visit.arrive', payload: { recipientUserId: U2, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', requestId: 'r1' } },
+    { id: 2, event_type: 'chat.message', payload: { recipientUserId: U2, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', messageId: 'm1' } },
     { id: 3, event_type: 'test.unknown', payload: { recipientUserId: U2 } },
   ]);
   assert.deepEqual(res, { sent: 2, failed: 1, pruned: 1 });
@@ -92,26 +97,30 @@ test('push delivery enforces role/app isolation, active_status filtering, full e
   assert.equal(sentTokens.includes('foreign-session'),false);
 
   const bodies = f.calls.filter(x => x.url.includes('messages:send')).map(x => JSON.parse(x.init.body));
-  const normal = bodies.find(b => b.message.data.type === 'visit.arrive');
+  const normal = bodies.find(b => b.message.data.type === 'chat.message');
   for (const k of ['eventId', 'eventType', 'recipientUserId', 'recipientRole', 'targetApp', 'requestId', 'deepLink', 'priority']) {
     assert.ok(k in normal.message.data, `Missing metadata key ${k}`);
   }
   assert.equal(normal.message.data.recipientRole, 'PATIENT');
   assert.equal(normal.message.data.targetApp, 'PATIENT_APP');
   assert.equal(normal.message.data.alarm, undefined);
+  assert.equal(normal.message.data.messageId, 'm1');
+  assert.equal(normal.message.android.notification.tag, 'chat.message:m1');
+  assert.equal(normal.message.apns.headers['apns-collapse-id'], 'chat.message:m1');
+  assert.equal(normal.message.data.title, normal.message.notification.title);
 
   const replay = await pushDeliverBatch(db, new FcmClient(sa, f), [
     { id: 1, event_type: 'request.assigned', payload: { recipientUserId: U1, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', requestId: 'r1' } },
-    { id: 2, event_type: 'visit.arrive', payload: { recipientUserId: U2, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', requestId: 'r1' } },
+    { id: 2, event_type: 'chat.message', payload: { recipientUserId: U2, recipientRole: 'PATIENT', targetApp: 'PATIENT_APP', messageId: 'm1' } },
   ]);
   assert.equal(replay.sent, 0);
   assert.equal(f.calls.filter(x => x.url.includes('messages:send')).length, 3);
-  await pg.query('UPDATE device_sessions SET revoked_at=now() WHERE user_id=$1',[U2]);
   await pg.query("INSERT INTO outbox_events(event_type,aggregate_id) VALUES('visit.arrive',$1)",[U2]);
-  const revoked=await pushDeliverBatch(db,new FcmClient(sa,f),[
+  const suppressed=await pushDeliverBatch(db,new FcmClient(sa,f),[
     {id:3,event_type:'visit.arrive',payload:{recipientUserId:U2,recipientRole:'PATIENT',targetApp:'PATIENT_APP',requestId:'r1'}},
+    {id:3,event_type:'visit.arrive',payload:{recipientUserId:U2,requestId:'r1'}},
   ]);
-  assert.equal(revoked.sent,0);
+  assert.equal(suppressed.sent,0);
   assert.equal(f.calls.filter(x=>x.url.includes('messages:send')).length,3);
   const retryPayload=JSON.stringify({type:'visit.arrive',eventType:'visit.arrive',recipientUserId:U2,recipientRole:'PATIENT',targetApp:'PATIENT_APP'});
   const retryRow=await pg.query(`INSERT INTO notification_deliveries(recipient_user_id,device_token,status,attempts,payload)
@@ -119,8 +128,11 @@ test('push delivery enforces role/app isolation, active_status filtering, full e
   assert.equal(await retryPendingPushes(db,new FcmClient(sa,f)),0);
   assert.equal((await pg.query('SELECT status FROM notification_deliveries WHERE id=$1',[retryRow.rows[0].id])).rows[0].status,'ABANDONED');
   assert.equal(f.calls.filter(x=>x.url.includes('messages:send')).length,3);
-
-
+  await pg.query('UPDATE device_sessions SET revoked_at=now() WHERE user_id=$1',[U2]);
+  const revoked = await pushDeliverBatch(db, new FcmClient(sa,f), [
+    {id:3,event_type:'request.assigned',payload:{recipientUserId:U2,recipientRole:'PATIENT',requestId:'r1'}},
+  ]);
+  assert.equal(revoked.sent, 0);
 });
 
 test('incomplete service account is rejected; absence disables push', () => {

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,40 @@ import 'package:tamreedy_nurse_app/core/nurse_session_coordinator.dart';
 import 'package:tamreedy_nurse_app/features/offers/incoming_offer_overlay.dart';
 import 'package:tamreedy_nurse_app/features/visit/service_outcomes_screen.dart';
 import 'package:tamreedy_nurse_app/features/visit/visit_store.dart';
+import 'package:tamreedy_nurse_app/features/visit/visit_workspace_screen.dart';
+
+class _VisitCompletionApi extends TamreedyApi {
+  bool clinicalNoteSaved = false;
+  final calls = <String>[];
+  final clearedDrafts = <String>[];
+
+  @override
+  Future<String?> readLocal(String key) async => null;
+
+  @override
+  Future<void> writeLocal(String key, String? value) async {
+    if (value == null) clearedDrafts.add(key);
+  }
+
+  @override
+  Future<Map<String, dynamic>> getMap(String path, {CancelToken? cancelToken}) async {
+    return {'items': [{'id': 'item-1', 'title_ar': 'حقنة عضلية', 'item_status': 'COMPLETED'}]};
+  }
+
+  @override
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body,
+      Map<String, String>? headers, CancelToken? cancelToken]) async {
+    calls.add(path);
+    if (!clinicalNoteSaved) {
+      final request = RequestOptions(path: path);
+      throw DioException.badResponse(statusCode: 409, requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 409,
+          data: {'code': 'CLINICAL_VISIT_NOTE_REQUIRED'}));
+    }
+    return {'status': 'COMPLETED', 'assignmentId': 'a-1', 'requestId': 'r-1',
+      'visitOutcome': 'COMPLETED'};
+  }
+}
 
 NurseSessionCoordinator _buildMockNurseSession() {
   final session = NurseSessionCoordinator();
@@ -35,6 +70,23 @@ void main() {
   setUp(() {
     mapsEnabled = false;
     NurseRouter.currentTab.value = 0;
+  });
+
+  testWidgets('nurse home keeps the header below the status bar at large text sizes', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final session = _buildMockNurseSession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_wrapRtl(NurseShell(session: session)));
+    await tester.pump();
+    final notifications = find.byTooltip('الإشعارات');
+    expect(tester.getTopLeft(notifications).dy, greaterThanOrEqualTo(48));
+    expect(tester.getSize(notifications), const Size(48, 48));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Global IncomingOfferOverlay displays above ALL tabs including Finance & Marketplace', (tester) async {
@@ -128,5 +180,39 @@ void main() {
     await tester.tap(submitFinder);
     await tester.pump();
     expect(find.text('يرجى تحديد نتيجة التنفيذ لهذه الخدمة'), findsOneWidget);
+  });
+
+  testWidgets('rejected completion stays on outcomes and only a confirmed retry opens collection', (tester) async {
+    final api = _VisitCompletionApi();
+    final session = NurseSessionCoordinator(apiOverride: api);
+    addTearDown(session.dispose);
+    session.visit
+      ..assignmentId = 'a-1'
+      ..requestId = 'r-1'
+      ..phase = NurseVisitPhase.inService
+      ..items = [{'id': 'item-1', 'title_ar': 'حقنة عضلية', 'item_status': 'COMPLETED'}];
+    await tester.pumpWidget(_wrapRtl(VisitWorkspaceScreen(session: session)));
+    final open = find.text('توثيق نتائج الخدمات وإنهاء الزيارة');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final complete = find.text('حفظ النتائج وإنهاء الزيارة');
+    await tester.tap(complete);
+    await tester.pumpAndSettle();
+    expect(complete, findsOneWidget);
+    expect(find.text('فتح الملاحظات السريرية'), findsOneWidget);
+    expect(find.text('يرجى توثيق الملاحظات السريرية للزيارة قبل إنهائها'), findsOneWidget);
+    expect(session.visit.phase, NurseVisitPhase.inService);
+    expect(api.clearedDrafts, isEmpty);
+
+    api.clinicalNoteSaved = true;
+    await tester.ensureVisible(complete);
+    await tester.tap(complete);
+    await tester.pumpAndSettle();
+    expect(complete, findsNothing);
+    expect(find.text('إنهاء الزيارة والتحصيل'), findsOneWidget);
+    expect(session.visit.phase, NurseVisitPhase.completed);
+    expect(api.calls, List.filled(2, '/v1/nurse/assignments/a-1/complete'));
+    expect(api.clearedDrafts, ['nurse_outcomes_draft_a-1']);
   });
 }

@@ -181,6 +181,7 @@ export function Dashboard({live}: {live: Live}) {
 export function LiveMap({live}: {live: Live}) {
   const x = live.extra.live;
   const cases: any[] = x?.cases ?? [];
+  const [selectedId,setSelectedId] = useState<string>();
   return <>
     <div className="stats">
       <Stat icon="users" label="المتاحون" value={x?.available ?? 0} sub="على اتصال بالخادم"/>
@@ -197,9 +198,10 @@ export function LiveMap({live}: {live: Live}) {
               key={c.id}
               icon="pulse"
               title={`طلب رقم #${String(c.id).slice(0, 6)} — ${c.service_title}`}
-              sub={`المستفيد: ${c.beneficiary_name ?? '—'} • ${ago(c.created_at)}`}
+              sub={ago(c.created_at)}
               chip={st.label}
               chipTone={st.tone}
+              action={<button className="pill" onClick={() => setSelectedId(c.id)}>فتح الطلب</button>}
             />
           );
         })
@@ -207,6 +209,9 @@ export function LiveMap({live}: {live: Live}) {
         <Empty>لا توجد حالات نشطة حالياً</Empty>
       )}
     </Panel>
+    <SidePanel open={!!selectedId} title={selectedId ? `تفاصيل الطلب #${selectedId.slice(0,8)}` : ''} onClose={() => setSelectedId(undefined)}>
+      {selectedId && <RequestVisitRecord key={selectedId} id={selectedId} onClosed={() => void live.reload()}/>}
+    </SidePanel>
     <Notice tone="info">المراقبة الحية تعتمد على تحديثات نظام التتبع اللحظي وموجات التوزيع الذكي.</Notice>
   </>;
 }
@@ -317,7 +322,10 @@ export function Requests({live}: {live: Live}) {
             <p className="mono-code" dir="ltr" style={{margin: '4px 0'}}>{selected.id}</p>
           </div>
           <div>
-            <RequestVisitRecord key={selected.id} id={selected.id} />
+            <RequestVisitRecord key={selected.id} id={selected.id} onClosed={() => {
+              setSelected(null);
+              void live.reload();
+            }}/>
           </div>
         </div>
       )}

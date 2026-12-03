@@ -22,8 +22,9 @@ class PatientShell extends StatelessWidget {
         final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
         return Scaffold(
           backgroundColor: tc.background,
-          body: Column(
-            children: [
+          body: SafeArea(
+            bottom: false,
+            child: Column(children: [
               TamConnectionBanner(
                 health: session.api.connectionHealth,
                 onRetry: session.resyncAll,
@@ -39,7 +40,7 @@ class PatientShell extends StatelessWidget {
                   ],
                 ),
               ),
-            ],
+            ]),
           ),
           bottomNavigationBar: keyboardOpen
               ? null

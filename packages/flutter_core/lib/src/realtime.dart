@@ -443,6 +443,7 @@ class RealtimeHost extends StatefulWidget {
   final RealtimeEventBus? eventBus;
   final NotificationCoordinator? coordinator;
   final void Function(Map<String, dynamic> data)? onForegroundPush;
+  final void Function(Map<String, dynamic> data)? onRealtimeNotification;
   final Widget child;
 
   const RealtimeHost({
@@ -454,6 +455,7 @@ class RealtimeHost extends StatefulWidget {
     this.eventBus,
     this.coordinator,
     this.onForegroundPush,
+    this.onRealtimeNotification,
     required this.child,
   });
 
@@ -491,7 +493,7 @@ class _RealtimeHostState extends State<RealtimeHost> with WidgetsBindingObserver
       coordinator: widget.coordinator,
       onResync: _debouncedResync,
       onEventData: widget.onEventData,
-      presentNotification: widget.onForegroundPush,
+      presentNotification: widget.onRealtimeNotification ?? widget.onForegroundPush,
       onEvent: widget.onEvent,
     )..start();
     _push = PushRegistrar(

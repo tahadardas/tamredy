@@ -2,7 +2,7 @@ import { OperationalMetricsService } from '../observability/operational-metrics.
 import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
-import { conflict, gone, missing } from '../common/errors.js';
+import { conflict, gone, invalid, missing } from '../common/errors.js';
 import { computeBill, ruleFromRow } from '../pricing/pricing.js';
 import { FeesService } from '../pricing/fees.service.js';
 import { RoutesService } from '../maps/routes.service.js';
@@ -14,6 +14,28 @@ import { buildNotificationPayload } from '../notifications/notification-routing.
 import { LiveLocationReadService, type LiveLocationSnapshot, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
 import { locationRejection, validLocation } from '../../../../packages/backend-policy/live-location.mjs';
 import { snapshotTravelDistance } from './travel-distance.js';
+import type { PoolClient } from 'pg';
+import { closeVisitSafetySessions } from '../requests/visit-safety-closure.js';
+
+interface AdminVisitCompletion {
+  reason: string;
+  expectedVersion: number;
+  endedAtDamascus: string;
+}
+
+async function assertDocumentedVisitIsUnbilled(client: PoolClient, requestId: string, assignmentId: string) {
+  const {has_billing} = (await client.query(`
+    SELECT EXISTS (SELECT 1 FROM care_requests WHERE id=$1 AND
+      (billed_at IS NOT NULL OR paid_at IS NOT NULL OR amount_due IS NOT NULL OR payment_status<>'NOT_DUE'))
+      OR EXISTS (SELECT 1 FROM invoices WHERE request_id=$1)
+      OR EXISTS (SELECT 1 FROM cash_collections cc JOIN visits v ON v.id=cc.visit_id
+        JOIN request_assignments a ON a.id=v.assignment_id WHERE a.request_id=$1)
+      OR EXISTS (SELECT 1 FROM visits WHERE assignment_id=$2 AND completed_at IS NOT NULL)
+      AS has_billing
+  `, [requestId,assignmentId])).rows[0];
+  if (has_billing) conflict('DOCUMENTED_VISIT_BILLING_REVIEW_REQUIRED');
+  await closeVisitSafetySessions(client,requestId);
+}
 
 @Injectable()
 export class DispatchService {
@@ -238,6 +260,17 @@ export class DispatchService {
 
   async transition(userId: string, assignmentId: string, action: 'depart'|'arrive'|'start'|'complete',
     options?: { geofenceOverrideReason?: string; deviceSessionId?: string }) {
+    return this.transitionAssignment(userId, assignmentId, action, options);
+  }
+
+  completeDocumentedVisit(adminId: string, requestId: string, input: AdminVisitCompletion) {
+    const reason = input.reason.trim();
+    if (!reason || reason.length > 500) invalid('ADMINISTRATIVE_REASON_AND_VERSION_REQUIRED');
+    return this.transitionAssignment(adminId, requestId, 'complete', undefined, {...input,reason});
+  }
+
+  private async transitionAssignment(userId: string, targetId: string, action: 'depart'|'arrive'|'start'|'complete',
+    options?: { geofenceOverrideReason?: string; deviceSessionId?: string }, admin?: AdminVisitCompletion) {
     const specs={
       depart:{from:'ASSIGNED',to:'EN_ROUTE',nurse:'EN_ROUTE'},
       arrive:{from:'EN_ROUTE',to:'ARRIVED',nurse:'EN_ROUTE'},
@@ -245,12 +278,17 @@ export class DispatchService {
       complete:{from:'IN_SERVICE',to:'COMPLETED',nurse:'AVAILABLE'},
     } as const;
     const target=specs[action];
-    const estimate = action === 'depart' ? await this.estimateDeparture(userId, assignmentId, options?.deviceSessionId) : null;
+    const estimate = action === 'depart' ? await this.estimateDeparture(userId, targetId, options?.deviceSessionId) : null;
     const result = await this.db.transaction(async c => {
-      const assignmentLookup=await c.query(`SELECT a.request_id,a.nurse_id FROM request_assignments a
-        JOIN nurses n ON n.id=a.nurse_id WHERE a.id=$1 AND n.user_id=$2`,[assignmentId,userId]);
+      const assignmentLookup=await c.query(`SELECT a.id AS assignment_id,a.request_id,a.nurse_id,n.user_id AS nurse_user_id
+        FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
+        WHERE ${admin ? `a.request_id=$1 AND (a.status='ACTIVE' OR EXISTS (
+          SELECT 1 FROM visits v WHERE v.assignment_id=a.id AND v.completed_at IS NOT NULL
+        )) AND EXISTS (SELECT 1 FROM users WHERE id=$2 AND role='ADMIN' AND status='ACTIVE')`
+          : 'a.id=$1 AND n.user_id=$2'}
+        ORDER BY (a.status='ACTIVE') DESC,a.accepted_at DESC,a.id LIMIT 1`,[targetId,userId]);
       if(!assignmentLookup.rowCount) missing();
-      const {request_id:requestId,nurse_id:nurseId}=assignmentLookup.rows[0];
+      const {assignment_id:assignmentId,request_id:requestId,nurse_id:nurseId,nurse_user_id:nurseUserId}=assignmentLookup.rows[0];
       const rr=await c.query('SELECT id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m,search_max_location_seconds,search_max_accuracy_meters FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
       const request=rr.rows[0];
       await c.query('SELECT id FROM nurses WHERE id=$1 FOR UPDATE',[nurseId]);
@@ -269,6 +307,7 @@ export class DispatchService {
         conflict('ASSIGNMENT_INACTIVE');
       }
       if(request?.status!==target.from) conflict('INVALID_STATE_TRANSITION');
+      if (admin && admin.expectedVersion !== request.version) conflict('REQUEST_STATE_CHANGED');
       if (action === 'depart' && (assignmentStatus === 'RESERVED' || request.booking_mode === 'SCHEDULED')) {
         const eligibility = await this.eligibility.evaluate(nurseId,requestId,{context:'DEPART'},c);
         if (!eligibility.eligible) {
@@ -361,8 +400,19 @@ export class DispatchService {
         if(r.rowCount!==1) conflict('VISIT_NOT_ARRIVED');
       }
       if(action==='complete') {
+        const endedAt = admin ? (await c.query(`
+          WITH requested_end AS (SELECT $2::timestamp AT TIME ZONE 'Asia/Damascus' AS at)
+          SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS value
+          FROM requested_end JOIN visits v ON v.assignment_id=$1
+          WHERE at>v.started_at AND at<=statement_timestamp()
+        `, [assignmentId,admin.endedAtDamascus])).rows[0]?.value : null;
+        if (admin) {
+          if (!endedAt) conflict('INVALID_ACTUAL_VISIT_END');
+          await assertDocumentedVisitIsUnbilled(c,requestId,assignmentId);
+        }
         const notes = await c.query(`SELECT 1 FROM clinical_visit_notes
-          WHERE request_id=$1 AND status IN ('SUBMITTED','FINALIZED','AMENDED')`, [requestId]);
+          WHERE request_id=$1 AND status IN ('SUBMITTED','FINALIZED','AMENDED')
+          AND ($2::uuid IS NULL OR nurse_user_id=$2)`, [requestId,admin ? nurseUserId : null]);
         if (!notes.rowCount) conflict('CLINICAL_VISIT_NOTE_REQUIRED');
 
         const outcomeItems = await c.query(
@@ -382,10 +432,10 @@ export class DispatchService {
           // BUG-013: explicit medical-inability / patient-refusal visit completion without false billing
           const visitRow = await c.query(
             `UPDATE visits
-             SET completed_at=now(), outcome='NOT_PERFORMED'
+             SET completed_at=coalesce($2::timestamptz,now()), outcome='NOT_PERFORMED'
              WHERE assignment_id=$1 AND started_at IS NOT NULL AND completed_at IS NULL
              RETURNING id`,
-            [assignmentId],
+            [assignmentId,endedAt],
           );
           if (visitRow.rowCount !== 1) conflict('VISIT_NOT_STARTED');
           const noServiceReason = outcomeItems.rows.find(i => i.status_reason)?.status_reason ?? 'NO_SERVICE_DELIVERED';
@@ -404,7 +454,8 @@ export class DispatchService {
             reason: noServiceReason,
           });
         } else {
-          const r=await c.query(`UPDATE visits SET completed_at=now(),outcome='COMPLETED' WHERE assignment_id=$1 AND started_at IS NOT NULL AND completed_at IS NULL`,[assignmentId]);
+          const r=await c.query(`UPDATE visits SET completed_at=coalesce($2::timestamptz,now()),outcome='COMPLETED'
+            WHERE assignment_id=$1 AND started_at IS NOT NULL AND completed_at IS NULL`,[assignmentId,endedAt]);
           if(r.rowCount!==1) conflict('VISIT_NOT_STARTED');
           await c.query(`UPDATE request_assignments SET status='RELEASED',released_at=now(),reason='COMPLETED' WHERE id=$1`,[assignmentId]);
           // Full bill from the real time at the patient, using the pricing snapshot and commission policy snapshot taken at assignment.
@@ -442,15 +493,21 @@ export class DispatchService {
             c,requestId,t.rows[0].id,nurseId,request.currency_code ?? 'SYP_NEW',bill,{...pricing,travelDistanceStatus:bill.travelDistanceStatus},
           );
         }
+        if (admin) {
+          await c.query(`INSERT INTO audit_log(actor_user_id,action,target_type,target_id,detail)
+            VALUES($1,'visit.admin_completed','care_request',$2,
+              jsonb_build_object('reason',$3::text,'actualEndedAt',$4::timestamptz,'assignmentId',$5::uuid))`,
+          [userId,requestId,admin.reason,endedAt,assignmentId]);
+        }
       }
       await transitionRequest(c, {
         requestId,
         fromStatus: request.status,
         toStatus: target.to,
         currentVersion: request.version,
-        actor: 'NURSE',
+        actor: admin ? 'ADMIN' : 'NURSE',
         actorUserId: userId,
-        reason: `VISIT_${action.toUpperCase()}`,
+        reason: admin ? 'VISIT_ADMIN_COMPLETED' : `VISIT_${action.toUpperCase()}`,
         metadata: { assignmentId, nurseId },
       });
       if(action==='complete') {

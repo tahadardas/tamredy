@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../core/nurse_session_coordinator.dart';
@@ -18,14 +20,47 @@ class NurseClinicalNotesScreen extends StatefulWidget {
   });
 
   @override
-  State<NurseClinicalNotesScreen> createState() => _NurseClinicalNotesScreenState();
+  State<NurseClinicalNotesScreen> createState() =>
+      _NurseClinicalNotesScreenState();
 }
 
 class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
   bool _isSaving = false;
+  String? _error;
+  String? _savedObservations;
+  String? _submittedNote;
+  late Future<AeroObservationsData?> _initialNote;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialNote = _loadNote();
+  }
+
+  Future<AeroObservationsData?> _loadNote() async {
+    if (kDemoMode) return null;
+    try {
+      final note = await widget.session.api.getMap(
+        '/v1/visits/${widget.requestId}/clinical-notes',
+      );
+      final text = note['clinical_notes'] as String?;
+      if (_isSubmitted(note)) _submittedNote = text;
+      return AeroObservationsData(notes: text ?? '');
+    } catch (error) {
+      if (mapApiFailure(error).code == 'CLINICAL_NOTE_NOT_FOUND') return null;
+      rethrow;
+    }
+  }
+
+  bool _isSubmitted(Map<String, dynamic> note) =>
+      const {'SUBMITTED', 'FINALIZED', 'AMENDED'}.contains(note['status']);
 
   Future<void> _handleSaveObservations(AeroObservationsData data) async {
-    setState(() => _isSaving = true);
+    if (_isSaving) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
     try {
       final obsList = <Map<String, dynamic>>[];
       if (data.systolic != null) {
@@ -70,37 +105,57 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
           'unit': '°C',
         });
       }
-      obsList.add({
-        'observationType': 'PAIN_SCORE',
-        'numericValue': data.painLevel,
-        'unit': '0-10',
-      });
+      if (data.painLevel != null) {
+        obsList.add({
+          'observationType': 'PAIN_SCORE',
+          'numericValue': data.painLevel,
+          'unit': '0-10',
+        });
+      }
 
       if (!kDemoMode) {
-        if (obsList.isNotEmpty) {
+        final observations = jsonEncode(obsList);
+        if (obsList.isNotEmpty && _savedObservations != observations) {
           await widget.session.api.post('/v1/health-records/observations', {
             'requestId': widget.requestId,
             'observations': obsList,
           });
+          _savedObservations = observations;
         }
-        if (data.notes.trim().isNotEmpty) {
-          await widget.session.api.post('/v1/health-records/notes', {
-            'requestId': widget.requestId,
-            'clinicalNotes': data.notes.trim(),
-          });
+        if (_submittedNote != data.notes) {
+          final result = await widget.session.api
+              .post('/v1/visits/${widget.requestId}/clinical-notes', {
+                'clinicalNotes': data.notes,
+                if (_submittedNote != null)
+                  'amendmentReason': data.amendmentReason,
+              });
+          if (!_isSubmitted(result)) {
+            if (mounted)
+              setState(
+                () => _error = 'لم يؤكد الخادم إرسال الملاحظة السريرية.',
+              );
+            return;
+          }
+          _submittedNote = data.notes;
         }
       }
 
       if (mounted) {
-        TamToast.show(context, 'تم توثيق العلامات الحيوية والملاحظات بنجاح', tone: TamToastTone.success);
-        Navigator.of(context).pop();
+        TamToast.show(
+          context,
+          'تم إرسال الملاحظة السريرية وحفظ القياسات المدخلة',
+          tone: TamToastTone.success,
+        );
+        if (ModalRoute.of(context)?.isCurrent == true)
+          Navigator.of(context).pop(true);
       }
     } catch (e) {
       if (mounted) {
-        TamToast.show(
-          context,
-          explainError(e, fallback: 'تعذر حفظ العلامات الحيوية. حاول مجدداً.'),
-          tone: TamToastTone.error,
+        setState(
+          () => _error = explainError(
+            e,
+            fallback: 'تعذر حفظ التوثيق السريري. أعد المحاولة.',
+          ),
         );
       }
     } finally {
@@ -121,14 +176,38 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
           centerTitle: true,
           title: Text(
             'التوثيق السريري — ${widget.patientName}',
-            style: aeroText(size: 15.5, weight: FontWeight.w800, color: tc.textPrimary),
+            style: aeroText(
+              size: 15.5,
+              weight: FontWeight.w800,
+              color: tc.textPrimary,
+            ),
           ),
         ),
-        body: _isSaving
-            ? const Center(child: CircularProgressIndicator())
-            : AeroObservationsSheet(
+        body: PopScope(
+          canPop: !_isSaving,
+          child: FutureBuilder<AeroObservationsData?>(
+            future: _initialNote,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return TamErrorState(
+                  title: 'تعذر تحميل التوثيق السريري',
+                  message: explainError(snapshot.error!),
+                  onRetry: () => setState(() => _initialNote = _loadNote()),
+                );
+              }
+              return AeroObservationsSheet(
+                initialData: snapshot.data,
+                requiresAmendmentReason: _submittedNote != null,
+                isSaving: _isSaving,
+                error: _error,
                 onSave: _handleSaveObservations,
-              ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }

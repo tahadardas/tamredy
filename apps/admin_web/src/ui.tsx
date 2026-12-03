@@ -104,10 +104,10 @@ export const Table = ({
   rows: ReactNode[][];
   emptyMessage?: string;
 }) => (
-  <div className="table-wrap">
+  <div className="table-wrap" role="region" aria-label="جدول البيانات" tabIndex={0}>
     <table>
       <thead>
-        <tr>{head.map(h => <th key={h}>{h}</th>)}</tr>
+        <tr>{head.map((h, index) => <th key={index} scope="col">{h}</th>)}</tr>
       </thead>
       <tbody>
         {rows.length === 0 ? (
