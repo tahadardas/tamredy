@@ -26,14 +26,17 @@ test('RC6 keeps accepted GPS when checkpoint scheduling fails and replays identi
     async current(){return previous??null;},
     async update(_nurse,point,capturedAt,receivedAt) {
       const digest=gpsDigest(point,capturedAt);
-      if (previous) return {code:digest===previous.digest?2:0,receivedAt:previous.receivedAt};
-      previous={...point,digest,capturedAt,receivedAt};
+      if (previous) return {code:digest===previous.payloadDigest?2:0,receivedAt:previous.receivedAt,checkpointQueued:true};
+      previous={...point,payloadDigest:digest,capturedAt,receivedAt};
       return {code:1,receivedAt};
     },
     async claimPersistenceWindow(){throw Error('Redis offline after commit');},
   };
   const persistence={async context(){return {nurseId:randomUUID(),hasPatientTracking:false};},
-    async current(){return null;},async persist(){throw Error('unexpected checkpoint');}};
+    async withAuthority(_nurse,_session,work){return work({});},
+    async current(){return {latitude:dto.latitude,longitude:dto.longitude,sessionId:dto.sessionId,
+      sequenceNumber:0,capturedAt:new Date(Date.parse(dto.capturedAt)-1000)};},
+    async recordAccepted(){},async persist(){throw Error('unexpected checkpoint');}};
   const metrics=new OperationalMetricsService();
   const location=new LiveLocationService(geo,persistence,new LocationValidator(),{},metrics);
   const accepted=await location.ingest('nurse',dto.sessionId,dto);

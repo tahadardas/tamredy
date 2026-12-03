@@ -8,6 +8,7 @@ export interface PreviousLocation {
   sequenceNumber: number;
   sessionId: string;
   payloadDigest?: string;
+  ingestionVersion?:string;
   receivedAt?: Date;
 }
 

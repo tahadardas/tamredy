@@ -36,7 +36,7 @@ export class OperationalMetricsService {
     |'private_event_delivery_failures_total'|'realtime_malformed_messages_total'|'realtime_publish_failures_total'
     |'voice_signal_rejections_total'|'private_event_contract_rejections_total'
     |'database_connection_errors_total'|'database_rollback_failures_total'
-    |'location_checkpoint_claim_failed_total'|'location_checkpoint_persist_failed_total', amount = 1) {
+    |'location_checkpoint_claim_failed_total'|'location_checkpoint_persist_failed_total'|'location_checkpoint_queue_full_total', amount = 1) {
     this.counters.set(name, (this.counters.get(name) ?? 0) + amount);
   }
 

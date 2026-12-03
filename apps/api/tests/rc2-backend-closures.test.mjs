@@ -29,22 +29,25 @@ for (const financialModel of ['PREPAID','RECEIVABLES','HYBRID']) {
 
 test('RC2-021/023 shared reader uses Redis and requires explicit fallback policy',async()=>{
   const now=Date.now();let postgresReads=0;
-  const db={async query(){postgresReads++;return {rows:[{latitude:33.5,longitude:36.2,accuracy_m:12,
-    recorded_at:new Date(now-1000),received_at:new Date(now-1000),captured_at:new Date(now-1000),session_id:'session'}]};}};
+  const nurseId='3ebaf53d-b1ab-4f66-9db0-22a37c2b4444', session='6aa5045c-cd3b-4d01-a50a-c244127d6454';
+  const db={async query(_sql,[_nurses,sessions]){postgresReads++;return {rows:[{
+    nurse_id:nurseId,position:1,latitude:33.5,longitude:36.2,accuracy_m:12,sequence_number:1,
+    recorded_at:new Date(now-1000),received_at:new Date(now-1000),captured_at:new Date(now-1000),session_id:session,
+    cached_session_valid:sessions[0]===session,durable_session_valid:true}]};}};
   const redis={async hgetall(){return {latitude:'33.51',longitude:'36.25',accuracyMeters:'7',
-    capturedAtEpochMs:String(now),receivedAtEpochMs:String(now),sequenceNumber:'1',sessionId:'session'};}};
-  const live=await readLiveLocation({nurseId:'n',redis,db,redisEnabled:true,allowPostgresFallback:false});
-  assert.equal(live.source,'redis');assert.equal(live.latitude,33.51);assert.equal(postgresReads,0);
+    capturedAtEpochMs:String(now),receivedAtEpochMs:String(now),sequenceNumber:'2',sessionId:session};}};
+  const live=await readLiveLocation({nurseId,redis,db,redisEnabled:true,allowPostgresFallback:false});
+  assert.equal(live.source,'redis');assert.equal(live.latitude,33.51);assert.equal(postgresReads,1);
   assert.equal(validLocation(live,30,10,now),true);
   assert.equal(validLocation({...live,capturedAt:new Date(now-31000)},30,10,now),false);
   assert.equal(validLocation({...live,accuracyMeters:11},30,10,now),false);
   const down={async hgetall(){throw new Error('redis down');}};
-  await assert.rejects(readLiveLocation({nurseId:'n',redis:down,db,redisEnabled:true,allowPostgresFallback:false}));
-  assert.equal(postgresReads,0);
-  const fallback=await readLiveLocation({nurseId:'n',redis:down,db,redisEnabled:true,allowPostgresFallback:true});
-  assert.equal(fallback.source,'postgres');assert.equal(postgresReads,1);
-  const missing=await readLiveLocation({nurseId:'n',redis:{async hgetall(){return {}}},db,redisEnabled:true,allowPostgresFallback:true});
-  assert.equal(missing,null);assert.equal(postgresReads,1);
+  await assert.rejects(readLiveLocation({nurseId,redis:down,db,redisEnabled:true,allowPostgresFallback:false}));
+  assert.equal(postgresReads,1);
+  const fallback=await readLiveLocation({nurseId,redis:down,db,redisEnabled:true,allowPostgresFallback:true});
+  assert.equal(fallback.source,'postgres');assert.equal(postgresReads,2);
+  const missing=await readLiveLocation({nurseId,redis:{async hgetall(){return {}}},db,redisEnabled:true,allowPostgresFallback:true});
+  assert.equal(missing,null);assert.equal(postgresReads,3);
 });
 
 test('RC2 backend SQL contracts on isolated PostgreSQL emulator (no real lock/PostGIS proof)',async t=>{

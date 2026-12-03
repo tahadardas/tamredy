@@ -41,21 +41,22 @@ test('Redis Pub/Sub reaches both API subscribers and location honors configured 
   await publisher.hset(key,{latitude:'33.5',longitude:'36.25',accuracyMeters:'9',sequenceNumber:'1',
     capturedAtEpochMs:String(now),receivedAtEpochMs:String(now),sessionId:session});
   let sqlReads = 0;
-  const db = {async query(sql) {
-    if (sql.includes('device_sessions')) return {rowCount:1};
+  const db = {async query(_sql,[_nurses,sessions]) {
     sqlReads++;
-    return {rows:[{latitude:33.5,longitude:36.25,accuracy_m:10,received_at:new Date(now),captured_at:new Date(now),session_id:session}]};
+    return {rows:[{nurse_id:nurseId,position:1,latitude:33.5,longitude:36.25,accuracy_m:10,
+      received_at:new Date(now),captured_at:new Date(now-1000),sequence_number:0,session_id:session,
+      durable_session_valid:true,cached_session_valid:sessions[0]===session}]};
   }};
   const geo = {active:true,connection:publisher};
   const reader = new LiveLocationReadService(db,geo);
   assert.equal((await reader.getNurseLocation(nurseId,undefined,session)).source,'redis');
   assert.equal(await reader.getNurseLocation(nurseId,undefined,randomUUID()),null);
-  assert.equal(sqlReads,0);
+  assert.equal(sqlReads,2);
   geo.connection = null;
   process.env.LOCATION_POSTGRES_FALLBACK_ENABLED = 'false';
   await assert.rejects(reader.getNurseLocation(nurseId),err => err.getResponse().code === 'LIVE_LOCATION_UNAVAILABLE');
-  assert.equal(sqlReads,0);
+  assert.equal(sqlReads,2);
   process.env.LOCATION_POSTGRES_FALLBACK_ENABLED = 'true';
   assert.equal((await reader.getNurseLocation(nurseId)).source,'postgres');
-  assert.equal(sqlReads,1);
+  assert.equal(sqlReads,3);
 });

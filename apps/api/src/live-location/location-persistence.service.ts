@@ -1,7 +1,8 @@
-import { persistLocationCheckpoint } from '../../../../packages/backend-policy/location-checkpoint.mjs';
+import { gpsDigest, lockLocationAuthority, persistLocationCheckpoint } from '../../../../packages/backend-policy/location-checkpoint.mjs';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import type { LiveLocationUpdateDto } from './location-update.dto.js';
+import type { PoolClient } from 'pg';
 import type { PreviousLocation } from './location-validator.js';
 
 export interface NurseLocationContext {
@@ -33,13 +34,27 @@ export class LocationPersistenceService {
       hasPatientTracking:nurse.has_patient_tracking };
   }
 
-  async current(nurseId: string): Promise<PreviousLocation | null> {
-    const result = await this.db.query(
+  async withAuthority<T>(nurseId:string,sessionId:string,run:(client:PoolClient)=>Promise<T>):Promise<T> {
+    return this.db.transaction(async client=>{
+      await lockLocationAuthority(client,nurseId);
+      const session=await client.query(`SELECT ds.id FROM device_sessions ds
+        JOIN nurses n ON n.user_id=ds.user_id JOIN users u ON u.id=n.user_id AND u.status='ACTIVE'
+        WHERE n.id=$1 AND ds.id=$2 AND ds.revoked_at IS NULL FOR SHARE OF ds`,[nurseId,sessionId]);
+      if (!session.rowCount) throw new ConflictException({code:'DEVICE_SESSION_MISMATCH'});
+      return run(client);
+    });
+  }
+
+  async current(nurseId: string, client?:PoolClient): Promise<(PreviousLocation & {reconciliationRequired:boolean;lastAccepted:PreviousLocation|null}) | null> {
+    const result = await (client??this.db).query(
       `SELECT ST_Y(location::geometry) AS latitude,ST_X(location::geometry) AS longitude,
-        captured_at,received_at,payload_digest,sequence_number,session_id FROM nurse_locations WHERE nurse_id=$1`,
+        captured_at,received_at,payload_digest,sequence_number,session_id,reconciliation_required,
+        accepted_session_id,accepted_sequence_number,accepted_captured_at,accepted_received_at,
+        accepted_payload_digest,accepted_latitude,accepted_longitude
+      FROM nurse_locations WHERE nurse_id=$1`,
       [nurseId],
     );
-    if (!result.rowCount) return null;
+    if (!result.rowCount || !result.rows[0].session_id) return null;
     const row = result.rows[0];
     return {
       latitude: Number(row.latitude),
@@ -49,10 +64,31 @@ export class LocationPersistenceService {
       sessionId: row.session_id,
       receivedAt: new Date(row.received_at),
       payloadDigest: row.payload_digest,
+      reconciliationRequired: row.reconciliation_required,
+      lastAccepted:row.accepted_session_id ? {
+        sessionId:row.accepted_session_id,sequenceNumber:Number(row.accepted_sequence_number),
+        capturedAt:new Date(row.accepted_captured_at),receivedAt:new Date(row.accepted_received_at),
+        payloadDigest:row.accepted_payload_digest,latitude:Number(row.accepted_latitude),longitude:Number(row.accepted_longitude),
+      } : null,
     };
   }
 
-  async persist(nurseId: string, dto: LiveLocationUpdateDto, capturedAt: Date, receivedAt: Date): Promise<boolean> {
-    return persistLocationCheckpoint(this.db,nurseId,dto,capturedAt,receivedAt);
+  async persist(nurseId: string, dto: LiveLocationUpdateDto, capturedAt: Date, receivedAt: Date,
+    client:PoolClient, reconciliationRequired:boolean): Promise<boolean> {
+    return persistLocationCheckpoint(client,nurseId,dto,capturedAt,receivedAt,reconciliationRequired);
+  }
+
+  async recordAccepted(nurseId:string,dto:LiveLocationUpdateDto,capturedAt:Date,receivedAt:Date,client:PoolClient):Promise<void> {
+    const changed=await client.query(`UPDATE nurse_locations SET accepted_session_id=$2,accepted_sequence_number=$3,
+      accepted_captured_at=$4,accepted_received_at=$5,accepted_payload_digest=$6,accepted_latitude=$7,accepted_longitude=$8,
+      accepted_accuracy_m=$9,accepted_location_source=$10,accepted_speed_mps=$11,accepted_heading_degrees=$12
+      WHERE nurse_id=$1`,[nurseId,dto.sessionId,dto.sequenceNumber,capturedAt,receivedAt,gpsDigest(dto,capturedAt),
+      dto.latitude,dto.longitude,dto.accuracyMeters,dto.locationSource,dto.speedMetersPerSecond??null,dto.heading??null]);
+    if (changed.rowCount!==1) throw new Error('LOCATION_ACCEPTANCE_CHECKPOINT_REQUIRED');
+  }
+
+  async reconciliationPending():Promise<number> {
+    const result=await this.db.query('SELECT count(*)::int AS pending FROM nurse_locations WHERE reconciliation_required');
+    return Number(result.rows[0]?.pending??0);
   }
 }

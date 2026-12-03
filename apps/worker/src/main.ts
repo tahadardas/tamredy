@@ -1,3 +1,4 @@
+import { reconcileLocationFences } from './location-reconciliation.js';
 import { flushLocationCheckpoints } from './location-checkpoints.js';
 import { closeLocationReader } from './live-location.js';
 import { randomUUID } from 'node:crypto';
@@ -232,7 +233,8 @@ async function runWorker(): Promise<void> {
     ...(features.realtimeEnabled ? [poll('Realtime', flushRealtimeOutbox, 'realtime')] : []),
     ...(fcm ? [poll('Push', flushPushOutbox, 'push')] : []),
     ...(features.liveLocationRedisEnabled && redis
-      ? [poll('Location Checkpoints',()=>flushLocationCheckpoints(pool,redis),undefined,1000)] : []),
+      ? [poll('Location Checkpoints',()=>flushLocationCheckpoints(pool,redis),undefined,1000),
+        poll('Location Reconciliation',()=>reconcileLocationFences(pool,redis),undefined,1000)] : []),
     poll('Heartbeat', async () => {
       await heartbeat();
       if (Date.now()-reportedDispatch>=15000) {

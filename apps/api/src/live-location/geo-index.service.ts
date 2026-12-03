@@ -1,4 +1,4 @@
-import { acknowledgeCheckpoint, checkpointKey, checkpointQueue, gpsDigest } from '../../../../packages/backend-policy/location-checkpoint.mjs';
+import { acknowledgeCheckpoint, checkpointKey, checkpointQueue, checkpointMissingCounter, gpsDigest } from '../../../../packages/backend-policy/location-checkpoint.mjs';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import type { LiveLocationUpdateDto } from './location-update.dto.js';
@@ -23,34 +23,46 @@ local expiry = KEYS[3]
 local previousSession = redis.call('HGET', hash, 'sessionId')
 local previousSequence = tonumber(redis.call('HGET', hash, 'sequenceNumber') or '-1')
 local previousCaptured = tonumber(redis.call('HGET', hash, 'capturedAtEpochMs') or '-1')
+if ARGV[17]~='' and redis.call('HGET',hash,'ingestionVersion')=='2'
+   and redis.call('HGET',hash,'payloadDigest')==ARGV[17] then
+  previousSession=nil
+  previousSequence=-1
+  previousCaptured=-1
+end
 local incomingSequence = tonumber(ARGV[4])
 local incomingCaptured = tonumber(ARGV[3])
+if previousSession==ARGV[5] and previousSequence==incomingSequence then
+  if redis.call('HGET',hash,'payloadDigest')==ARGV[15] then
+    local pending = redis.call('EXISTS', KEYS[4])
+    if pending == 1 then redis.call('PERSIST', KEYS[4]) end
+    return {2,redis.call('HGET',hash,'receivedAtEpochMs'),pending}
+  end
+  return {0,0}
+end
+if (previousSession == ARGV[5] and previousSequence > incomingSequence) or previousCaptured >= incomingCaptured then return {0,0} end
+local alreadyQueued = redis.call('ZSCORE',KEYS[5],ARGV[13])
+if not alreadyQueued and redis.call('ZCARD',KEYS[5])>=10000 then return {3,0} end
 local expired = redis.call('ZRANGEBYSCORE', expiry, '-inf', ARGV[7], 'LIMIT', 0, 100)
 for _, member in ipairs(expired) do
   redis.call('ZREM', expiry, member)
   redis.call('ZREM', geo, member)
 end
-if previousSession==ARGV[5] and previousSequence==incomingSequence then
-  if redis.call('HGET',hash,'payloadDigest')==ARGV[15] then
-    return {2,redis.call('HGET',hash,'receivedAtEpochMs')}
-  end
-  return {0,0}
+if math.abs(tonumber(ARGV[2]))<=85.05112878 then
+  redis.call('GEOADD', geo, ARGV[2], ARGV[1], ARGV[13])
+else
+  redis.call('ZREM', geo, ARGV[13])
 end
-if (previousSession == ARGV[5] and previousSequence > incomingSequence) or previousCaptured >= incomingCaptured then return {0,0} end
-redis.call('GEOADD', geo, ARGV[2], ARGV[1], ARGV[13])
 redis.call('HSET', hash,
   'latitude', ARGV[1], 'longitude', ARGV[2], 'capturedAtEpochMs', ARGV[3],
   'sequenceNumber', ARGV[4], 'sessionId', ARGV[5], 'accuracyMeters', ARGV[6],
   'receivedAtEpochMs', ARGV[7], 'locationSource', ARGV[8],
-  'speedMetersPerSecond', ARGV[9], 'heading', ARGV[10], 'assignmentId', ARGV[11], 'payloadDigest', ARGV[15])
+  'speedMetersPerSecond', ARGV[9], 'heading', ARGV[10], 'assignmentId', ARGV[11],
+  'payloadDigest', ARGV[15], 'ingestionVersion', '2')
 redis.call('PEXPIRE', hash, ARGV[12])
 redis.call('ZADD', expiry, ARGV[14], ARGV[13])
-if not redis.call('ZSCORE',KEYS[5],ARGV[13]) and redis.call('ZCARD',KEYS[5])>=10000 then
-  return {3,ARGV[7]}
-end
-redis.call('SET',KEYS[4],ARGV[16],'EX',1800)
+redis.call('SET',KEYS[4],ARGV[16])
 redis.call('ZADD',KEYS[5],'NX',tonumber(ARGV[7])+30000,ARGV[13])
-return {1,ARGV[7]}`;
+return {1,ARGV[7],1}`;
 
 @Injectable()
 export class GeoIndexService implements OnModuleDestroy {
@@ -103,6 +115,7 @@ export class GeoIndexService implements OnModuleDestroy {
       sessionId: value.sessionId,
       receivedAt: new Date(Number(value.receivedAtEpochMs)),
       payloadDigest: value.payloadDigest,
+      ingestionVersion: value.ingestionVersion,
     };
   }
 
@@ -112,12 +125,14 @@ export class GeoIndexService implements OnModuleDestroy {
     return decodeRedisLocation(value) as RedisDetailedLocation | null;
   }
 
-  async update(nurseId: string, dto: LiveLocationUpdateDto, capturedAt: Date, receivedAt: Date): Promise<{code:number;receivedAt:Date;pending:string}> {
+  async update(nurseId: string, dto: LiveLocationUpdateDto, capturedAt: Date, receivedAt: Date,discardUncommittedDigest=''): Promise<{
+    code:number;receivedAt:Date;pending:string;checkpointQueued:boolean;
+  }> {
     if (!this.redis) {
       if (this.enabled) throw new Error('LIVE_LOCATION_REDIS_NOT_CONFIGURED');
-      return {code:0,receivedAt,pending:''};
+      return {code:0,receivedAt,pending:'',checkpointQueued:false};
     }
-    const pending=JSON.stringify({dto,capturedAt,receivedAt});
+    const pending=JSON.stringify({dto,capturedAt,receivedAt,requiresCommittedIdentity:true});
     const result = await this.redis.eval(
       UPDATE_SCRIPT,
       5,
@@ -138,10 +153,10 @@ export class GeoIndexService implements OnModuleDestroy {
       this.ttlMs,
       nurseId,
       receivedAt.getTime() + this.ttlMs,
-      gpsDigest(dto,capturedAt),pending,
+      gpsDigest(dto,capturedAt),pending,discardUncommittedDigest,
     );
-    const [code,at]=result as [number,string|number];
-    return {code,receivedAt:new Date(Number(at)),pending};
+    const [code,at,queued]=result as [number,string|number,number|undefined];
+    return {code,receivedAt:new Date(Number(at)),pending,checkpointQueued:queued===1};
   }
 
   async acknowledgePersistence(nurseId:string,payload:string):Promise<void> {
@@ -152,6 +167,20 @@ export class GeoIndexService implements OnModuleDestroy {
     if (!this.redis) return true;
     const seconds = Number(process.env.LOCATION_POSTGRES_CHECKPOINT_SECONDS ?? 30);
     return (await this.redis.set(`live:persist:${nurseId}`, '1', 'EX', seconds, 'NX')) === 'OK';
+  }
+
+  async checkpointMetrics(): Promise<Record<string,number>> {
+    if (!this.redis) return {};
+    const [depth,oldest,missing]=await Promise.all([
+      this.redis.zcard(checkpointQueue),
+      this.redis.zrange(checkpointQueue,0,0,'WITHSCORES'),
+      this.redis.get(checkpointMissingCounter),
+    ]);
+    return {
+      location_checkpoint_queue_depth:depth,
+      location_checkpoint_oldest_age:oldest.length===2 ? Math.max(0,(Date.now()-Number(oldest[1])+30000)/1000) : 0,
+      location_checkpoint_missing_total:Number(missing??0),
+    };
   }
 
   async onModuleDestroy(): Promise<void> { await this.redis?.quit(); }
