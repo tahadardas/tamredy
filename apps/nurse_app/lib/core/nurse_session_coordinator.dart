@@ -80,13 +80,14 @@ class NurseSessionCoordinator extends ChangeNotifier {
     offers = OfferStore(
       api: api,
       eventBus: eventBus,
-      canPresentOffers: () => !availability.manager.hasActiveAssignment,
+      canPresentOffers: () => availability.intentAvailable && !availability.manager.hasActiveAssignment,
       onOfferAccepted: (reqId, assignId) {
         visit.activateFromAcceptedOffer(reqId, assignId);
         unawaited(availability.syncNow());
         finance.refresh();
       },
     );
+    availability.addListener(offers.availabilityChanged);
     marketplace = MarketplaceStore(
       api: api,
       eventBus: eventBus,
@@ -448,6 +449,7 @@ class NurseSessionCoordinator extends ChangeNotifier {
     _evSub?.cancel();
     _routeSub?.cancel();
     callManager.dispose();
+    availability.removeListener(offers.availabilityChanged);
     availability.dispose();
     offers.dispose();
     marketplace.dispose();

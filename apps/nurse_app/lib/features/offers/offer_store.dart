@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
@@ -31,6 +33,9 @@ class OfferStore extends ChangeNotifier {
   CancelToken? _offersCancel;
   int _offerFetchGeneration = 0;
   bool _offersDirty = false;
+  final _retryJitter = Random();
+  Timer? _offerRetryTimer;
+  int _offerRetryAttempt = 0;
   String? refreshError;
 
   void _closed(String id) {
@@ -58,6 +63,7 @@ class OfferStore extends ChangeNotifier {
     _offersCancel?.cancel('session changed');
     _offersInFlight = null;
     _offersDirty = false;
+    _clearOfferRetry();
     refreshError = null;
     _expiryTimer?.cancel();
     _expiryTimer = null;
@@ -94,69 +100,141 @@ class OfferStore extends ChangeNotifier {
     }
   }
 
+  void _clearOfferRetry() {
+    _offerRetryTimer?.cancel();
+    _offerRetryTimer = null;
+    _offerRetryAttempt = 0;
+  }
+
+  /// Stop offer reconciliation independently from visit and location tracking.
+  void availabilityChanged() {
+    if (canPresentOffers?.call() != false) return;
+    _clearOfferRetry();
+    _offersDirty = false;
+    _offersCancel?.cancel('offer availability ended');
+  }
+
+  Duration? _retryAfter(ApiFailure failure) {
+    final raw = failure.raw;
+    if (failure.kind != ApiErrorKind.rateLimited || raw is! DioException) return null;
+    final value = raw.response?.headers.value('retry-after');
+    if (value == null) return null;
+    final seconds = int.tryParse(value);
+    if (seconds != null) return Duration(seconds: max(0, seconds));
+    try {
+      final delay = HttpDate.parse(value).difference(DateTime.now());
+      return delay.isNegative ? Duration.zero : delay;
+    } on FormatException {
+      return null;
+    } on HttpException {
+      return null;
+    }
+  }
+
+  void _scheduleOfferRetry(int session, {Duration? retryAfter}) {
+    if (session != _sessionGen || canPresentOffers?.call() == false ||
+        _offerRetryTimer != null) return;
+    const intervals = [2, 4, 8, 15, 30];
+    final backoff = Duration(
+      seconds: intervals[_offerRetryAttempt],
+      milliseconds: _retryJitter.nextInt(501),
+    );
+    _offerRetryAttempt = min(_offerRetryAttempt + 1, intervals.length - 1);
+    final delay = retryAfter != null && retryAfter > backoff ? retryAfter : backoff;
+    _offerRetryTimer = Timer(delay, () {
+      _offerRetryTimer = null;
+      if (session != _sessionGen || canPresentOffers?.call() == false) return;
+      _offersDirty = true;
+      unawaited(fetchOpenOffers());
+    });
+  }
+
   Future<void> fetchOpenOffers() {
-    if (kDemoMode || canPresentOffers?.call()==false) return Future.value();
+    if (kDemoMode || canPresentOffers?.call() == false) return Future.value();
     if (_offersInFlight case final pending?) return pending;
+    if (_offerRetryTimer != null) return Future.value();
     final token = CancelToken();
     _offersCancel = token;
     final generation = ++_offerFetchGeneration;
+    final session = _sessionGen;
     late final Future<void> tracked;
-    tracked = _loadOffers(_sessionGen, generation, token).whenComplete(() {
-      if (identical(_offersInFlight, tracked)) _offersInFlight = null;
+    tracked = _loadOffers(session, generation, token).whenComplete(() {
+      if (!identical(_offersInFlight, tracked)) return;
+      _offersInFlight = null;
+      _offersCancel = null;
+      if (_offersDirty && _offerRetryTimer == null && canPresentOffers?.call() != false) {
+        unawaited(fetchOpenOffers());
+      }
     });
     _offersInFlight = tracked;
     return tracked;
   }
 
   Future<void> _loadOffers(int session, int generation, CancelToken token) async {
-    bool current() => session == _sessionGen && generation == _offerFetchGeneration && !token.isCancelled;
-    for (var attempt=0;attempt<3 && current();attempt++) {
-      _offersDirty=false;
+    bool current() => session == _sessionGen && generation == _offerFetchGeneration &&
+        !token.isCancelled && canPresentOffers?.call() != false;
+    for (var attempt = 0; attempt < 3 && current(); attempt++) {
+      _offersDirty = false;
       try {
         String? cursor;
         String? snapshotId;
-        var reachedEnd=false;
-        final items=<dynamic>[];
-        for (var pageNumber=0;pageNumber<100;pageNumber++) {
-          final params=<String,String>{
-            'after':?cursor,
-            'snapshotId':?snapshotId,
-          };
-          final uri=Uri(path:'/v1/nurse/me/offers/snapshot',
-            queryParameters:params.isEmpty?null:params);
-          final page=await api.getMap(uri.toString(),cancelToken:token);
-          if (!current() || canPresentOffers?.call()==false) return;
-          final received=page['snapshotId'];
-          if (received is! String || page['items'] is! List) {
+        var reachedEnd = false;
+        final items = <dynamic>[];
+        for (var pageNumber = 0; pageNumber < 100; pageNumber++) {
+          final params = <String, String>{'after': ?cursor, 'snapshotId': ?snapshotId};
+          final uri = Uri(path:'/v1/nurse/me/offers/snapshot',queryParameters:params.isEmpty ? null : params);
+          final page = await api.getMap(uri.toString(),cancelToken:token);
+          if (!current()) return;
+          final snapshot = page['snapshotId'];
+          if (snapshot is! String || page['items'] is! List) {
             throw const FormatException('Invalid offer snapshot');
           }
-          if (snapshotId!=null && received!=snapshotId) {
-            _offersDirty=true;
+          if (snapshotId != null && snapshot != snapshotId) {
+            _offersDirty = true;
             break;
           }
-          snapshotId=received;
+          snapshotId = snapshot;
           items.addAll(page['items'] as List);
-          cursor=page['nextCursor']?.toString();
-          reachedEnd=cursor==null && page['complete']==true && page['hasMore']==false;
-          if (cursor==null) break;
+          cursor = page['nextCursor']?.toString();
+          reachedEnd = cursor == null && page['complete'] == true && page['hasMore'] == false;
+          if (cursor == null) break;
         }
-        if (!_offersDirty) {
-          refreshError=null;
-          ingestRawOffers(items,complete:reachedEnd);
+        if (!_offersDirty && reachedEnd) {
+          _clearOfferRetry();
+          refreshError = null;
+          ingestRawOffers(items,complete:true);
           return;
         }
-      } catch (failure) {
+        if (!_offersDirty) {
+          refreshError = 'تعذّر تحديث العروض مؤقتاً. تتم إعادة المحاولة.';
+          _scheduleOfferRetry(session);
+          ingestRawOffers(items);
+          return;
+        }
+      } catch (error) {
         if (!current()) return;
-        if (mapApiFailure(failure).code!='OFFER_SNAPSHOT_CHANGED') {
-          refreshError=explainError(failure,fallback:'تعذّر تحديث العروض؛ العروض المعروضة قديمة.');
+        final failure = mapApiFailure(error);
+        if (failure.code != 'OFFER_SNAPSHOT_CHANGED') {
+          const transient = {
+            ApiErrorKind.offline, ApiErrorKind.timeout, ApiErrorKind.rateLimited,
+            ApiErrorKind.serverUnavailable, ApiErrorKind.internalError,
+          };
+          if (transient.contains(failure.kind)) {
+            _scheduleOfferRetry(session,retryAfter:_retryAfter(failure));
+            refreshError = 'تعذّر تحديث العروض مؤقتاً. تتم إعادة المحاولة.';
+          } else {
+            _offersDirty = false;
+            refreshError = failure.messageAr;
+          }
           notifyListeners();
           return;
         }
       }
-      await Future<void>.delayed(Duration(milliseconds:150*(attempt+1)));
+      if (attempt < 2) await Future<void>.delayed(Duration(milliseconds:150*(attempt+1)));
     }
     if (current()) {
-      refreshError='تتغير قائمة العروض الآن. ستُحدّث عند المحاولة التالية.';
+      refreshError = 'تعذّر تحديث العروض مؤقتاً. تتم إعادة المحاولة.';
+      _scheduleOfferRetry(session);
       notifyListeners();
     }
   }
@@ -467,6 +545,7 @@ class OfferStore extends ChangeNotifier {
   void dispose() {
     _sessionGen++;
     _offersCancel?.cancel('disposed');
+    _clearOfferRetry();
     _expiryTimer?.cancel();
     _sub.cancel();
     super.dispose();
