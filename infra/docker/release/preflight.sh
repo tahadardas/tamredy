@@ -20,6 +20,7 @@ api_id=$(old_compose ps -aq api)
 [[ $api_id =~ ^[a-f0-9]+$ ]] || fail 'Expected exactly one existing API container.'
 uploads=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data/uploads"}}{{.Name}}{{end}}{{end}}' "$api_id")
 [[ -n $uploads ]] || fail 'Existing encrypted uploads volume was not found.'
+python3 "$script_dir/release-checks.py" acceptance "$manifest"
 python3 "$script_dir/release-checks.py" bundle "$manifest" "$release_root" "$transfer_dir"
 { release_compose config --format json 2>/dev/null || fail 'Invalid production Compose configuration.'; } | python3 "$script_dir/release-checks.py" compose "$uploads"
 printf 'Preflight passed (%s, %s KiB total RAM, %s KiB release disk available).\n' "$arch" "$ram_kib" "$disk_kib"

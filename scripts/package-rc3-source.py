@@ -23,8 +23,17 @@ REQUIRED = set(SOURCE_PATHS[:5]) | {
     "apps/api/src/cache/reference-cache.service.ts",
     "infra/db/migrate.mjs", "infra/docker/docker-compose.prod.yml", "infra/docker/Dockerfile.api",
     "infra/docker/Dockerfile.worker", "infra/docker/Dockerfile.admin", "infra/docker/nginx-admin.conf",
-    "infra/docker/coturn.conf", "packages/backend-policy/schema.mjs",
+    "infra/docker/coturn.conf", "packages/backend-policy/schema.mjs", "packages/backend-policy/capabilities.mjs",
     *{f"infra/docker/release/{name}" for name in RELEASE_FILES},
+}
+RC7_VERSION = "3.1.0-rc.7"
+RC7_TARGET = "feature/tamreedy-rc7-final-software-acceptance"
+RC7_BASE = "0bfcb31d448615cee6baad492084f56afd1c0f6f"
+RC7_MIGRATIONS = {
+    "105_patient_support_conversations.sql", "106_confirmed_visit_location.sql",
+    "107_admin_stalled_request_closure.sql", "108_support_complaints_workspace.sql",
+    "109_rc7_assignment_chat_isolation.sql", "110_rc7_assignment_source_identity.sql",
+    "111_rc7_location_recovery_fence.sql", "112_rc7_billing_exception_resolution.sql",
 }
 SECRET_STEM = re.compile(r"(?:^|[-_.])(?:fcm|firebase|service[-_]account|secrets?)(?:[-_.]|$)", re.I)
 CREDENTIAL = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
@@ -114,6 +123,17 @@ def archives(stage, files, output):
     return [tar_path, zip_path]
 
 
+def release_identity(stage, migrations):
+    capabilities = (stage / "packages/backend-policy/capabilities.mjs").read_text(encoding="utf-8")
+    match = re.search(r"^export const RELEASE_VERSION = '(3\.1\.0-rc\.([1-9]\d*))';$", capabilities, re.M)
+    if not match:
+        raise ValueError("Committed source does not identify a supported release candidate")
+    version, number = match.groups()
+    if version == RC7_VERSION and not RC7_MIGRATIONS <= set(migrations):
+        raise ValueError("Required RC7 migrations missing from the source snapshot")
+    return version, f"rc{number}"
+
+
 def main():
     repository, output = map(Path, sys.argv[1:3])
     commit = subprocess.check_output(["git", "rev-parse", "--verify", sys.argv[3] + "^{commit}"],
@@ -122,7 +142,7 @@ def main():
     if arch not in ("source-build", "linux/amd64", "linux/arm64"):
         raise ValueError("Explicit Linux image architecture is required")
     output.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix="tamreedy-rc6-", dir=output) as temp:
+    with TemporaryDirectory(prefix="tamreedy-release-", dir=output) as temp:
         workspace = Path(temp)
         stage = workspace / "source"
         stage.mkdir()
@@ -130,14 +150,19 @@ def main():
         subprocess.run(["git", "archive", "--format=tar", "--output", str(snapshot), commit, "--", *SOURCE_PATHS],
                        cwd=repository, check=True)
         files, migrations = copy_source(snapshot, stage)
-        marker = json.dumps({"sourceCommit": commit}, indent=2).encode() + b"\n"
+        version, release_tag = release_identity(stage, migrations)
+        identity = {"sourceCommit": commit, "releaseVersion": version}
+        if version == RC7_VERSION:
+            identity.update({"targetBranch": RC7_TARGET, "auditedBaseCommit": RC7_BASE})
+            subprocess.run(["git", "merge-base", "--is-ancestor", RC7_BASE, commit], cwd=repository, check=True)
+        marker = json.dumps(identity, indent=2).encode() + b"\n"
         name = "release-source.json"
         (stage / name).write_bytes(marker)
         info = tarfile.TarInfo(name)
         info.size = len(marker)
         files[name] = info
         bundles = archives(stage, files, workspace)
-        tags = {service: f"tamreedy-{service}:rc6-{commit[:12]}" for service in ("api", "worker", "admin")}
+        tags = {service: f"tamreedy-{service}:{release_tag}-{commit[:12]}" for service in ("api", "worker", "admin")}
         prebuilt = None
         if arch != "source-build":
             for service, tag in tags.items():
@@ -170,7 +195,7 @@ def main():
         for name in RELEASE_FILES:
             shutil.copyfile(release / name, script_dir / name)
         shutil.copyfile(release / "DEPLOY_AR.txt", output / "DEPLOY_AR.txt")
-        result = {"sourceCommit": commit, "serverArchitecture": arch, "requiredMigrations": migrations,
+        result = {**identity, "serverArchitecture": arch, "requiredMigrations": migrations,
                   **{f"{service}ImageTag": tag for service, tag in tags.items()},
                   "sourceBundle": [hashes(output / bundle.name) for bundle in bundles],
                   "prebuiltImagesAvailable": prebuilt is not None, "prebuiltImagesArchive": prebuilt}

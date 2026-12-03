@@ -20,6 +20,7 @@ def import_script(name, path):
 ROOT = Path(__file__).resolve().parent.parent
 checks = import_script("release_checks", ROOT / "infra/docker/release/release-checks.py")
 packaging = import_script("package_source", ROOT / "scripts/package-rc3-source.py")
+acceptance = import_script("rc7_acceptance", ROOT / "scripts/record-rc7-acceptance.py")
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -102,6 +103,45 @@ class ReleaseChecks(unittest.TestCase):
         for name in ("apps/api/cache/result.bin", "apps/api/src/cache/.env",
                      "apps/api/src/cache/node_modules/dependency.js"):
             self.assertFalse(packaging.allow_file(PurePosixPath(name)), name)
+
+    def test_rc7_certificate_rejects_stale_sha_and_skipped_or_absent_jobs(self):
+        old = "1" * 40
+        newer = "2" * 40
+        accepted = {
+            "sourceCommit": old, "releaseVersion": checks.RELEASE_VERSION, "targetBranch": checks.RC7_TARGET,
+            "softwareAcceptanceStatus": "SOFTWARE_ACCEPTANCE_PASS",
+            "ci": {"testedSourceCommit": old, "workflow": "production-release-gate.yml", "runId": 1,
+                   "runAttempt": 1, "jobs": dict.fromkeys(checks.MANDATORY_JOBS, "PASSED")},
+            "performanceResults": {"sourceCommit": old, "status": "PASS"},
+        }
+        checks.verify_acceptance(accepted)
+        with self.assertRaisesRegex(ValueError, "different source"):
+            checks.verify_acceptance({**accepted, "sourceCommit": newer})
+        for result in ("FAILED", "SKIPPED", "CANCELLED", "NOT_RUN"):
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, "mandatory release job"):
+                jobs = {**accepted["ci"]["jobs"], "security-regression": result}
+                checks.verify_acceptance({**accepted, "ci": {**accepted["ci"], "jobs": jobs}})
+        with self.assertRaisesRegex(ValueError, "performance evidence"):
+            checks.verify_acceptance({**accepted, "performanceResults": {"sourceCommit": newer, "status": "PASS"}})
+
+    def test_rc7_aggregation_demands_actual_job_artifacts(self):
+        empty = self.root / "no-evidence"
+        empty.mkdir()
+        output = self.root / "output"
+        jobs_claimed_success = {job: {"result": "success"} for job in acceptance.JOBS}
+        self.assertFalse(acceptance.generate(empty, output, "1" * 40, jobs_claimed_success, 4, 1))
+        manifest = json.loads((output / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["softwareAcceptanceStatus"], "SOFTWARE_ACCEPTANCE_BLOCKED")
+        self.assertTrue(all(result == "NOT_RUN" for result in manifest["ci"]["jobs"].values()))
+
+    def test_rc7_packaging_requires_all_release_migrations(self):
+        stage = self.root / "snapshot"
+        policy = stage / "packages/backend-policy/capabilities.mjs"
+        policy.parent.mkdir(parents=True)
+        policy.write_text("export const RELEASE_VERSION = '3.1.0-rc.7';\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Required RC7 migrations"):
+            packaging.release_identity(stage, {"108_support_complaints_workspace.sql"})
+        self.assertEqual(packaging.release_identity(stage, packaging.RC7_MIGRATIONS), ("3.1.0-rc.7", "rc7"))
 
     def test_server_tar_declares_traversable_source_directories(self):
         stage = self.root / "source"

@@ -1,2 +1,2 @@
-2afd6125f55e611b7b4932ca0d36161cf6e51f81b8fc52dc901823d16f20b833  tamreedy-server.tar.gz
-4d344f93486b70e62d28d5970df24d19454a5572500aa61647697e2e8af7c40c  RELEASE_MANIFEST.json
+# RC7 checksums are generated with the certificate from the exact GitHub Actions source commit.
+# Download SHA256SUMS.txt and RELEASE_MANIFEST.json from the same rc7-acceptance artifact.

@@ -9,8 +9,10 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASE_VERSION = "3.1.0-rc.6"
+RELEASE_VERSION = "3.1.0-rc.7"
 OPERATIONAL_CURRENCY = "SYP_NEW"
+RC7_TARGET = "feature/tamreedy-rc7-final-software-acceptance"
+MANDATORY_JOBS = ("backend", "flutter", "docker-smoke", "performance", "release-package", "security-regression")
 
 
 def sha256(stream):
@@ -43,6 +45,26 @@ def migrations(manifest, names):
     check(all(isinstance(name, str) and re.fullmatch(r"[0-9]+_[A-Za-z0-9_]+\.sql", name) for name in required),
           "Invalid migration filename")
     check(set(required) <= set(names), "Required migrations missing")
+
+
+def verify_acceptance(manifest):
+    source = manifest["sourceCommit"]
+    check(isinstance(source, str) and re.fullmatch(r"[a-f0-9]{40}", source), "Invalid release source commit")
+    check(manifest.get("releaseVersion") == RELEASE_VERSION and manifest.get("targetBranch") == RC7_TARGET,
+          "Release is outside the RC7 acceptance track")
+    check(manifest.get("softwareAcceptanceStatus") == "SOFTWARE_ACCEPTANCE_PASS",
+          "Software acceptance did not pass")
+    ci = manifest.get("ci", {})
+    check(ci.get("testedSourceCommit") == source and ci.get("workflow") == "production-release-gate.yml",
+          "CI evidence refers to a different source or workflow")
+    check(all(type(ci.get(key)) is int and ci[key] > 0 for key in ("runId", "runAttempt")),
+          "CI run provenance is missing")
+    jobs = ci.get("jobs", {})
+    check(all(jobs.get(job) == "PASSED" for job in MANDATORY_JOBS),
+          "At least one mandatory release job did not pass")
+    performance = manifest.get("performanceResults", {})
+    check(performance.get("sourceCommit") == source and performance.get("status") == "PASS",
+          "Exact-source runtime performance evidence did not pass")
 
 
 def verify_bundle(manifest_path, release, transfer):
@@ -103,8 +125,11 @@ def verify_bundle(manifest_path, release, transfer):
         for name in files:
             relative = PurePosixPath((current / name).relative_to(release).as_posix())
             check(relative in expected_files, "Extracted release contains a file outside its archive")
-    check(load(release / "release-source.json")["sourceCommit"] == manifest["sourceCommit"],
-          "Extracted release commit differs from manifest")
+    marker = load(release / "release-source.json")
+    check(marker["sourceCommit"] == manifest["sourceCommit"], "Extracted release commit differs from manifest")
+    if manifest.get("releaseVersion") == RELEASE_VERSION:
+        check(marker.get("releaseVersion") == RELEASE_VERSION and marker.get("targetBranch") == RC7_TARGET,
+              "Archive does not belong to the RC7 acceptance track")
     names = [p.name for p in (release / "infra/db/migrations").glob("*.sql")]
     migrations(manifest, names)
     check(set(manifest["requiredMigrations"]) == set(names), "Archive contains migrations outside its manifest")
@@ -122,7 +147,7 @@ def validate_compose(data, expected_uploads):
     check(volume_name == expected_uploads, "Release would use a different encrypted uploads volume")
     api, worker = (services[key]["environment"] for key in ("api", "worker"))
     check(api.get("TAMREEDY_RELEASE") == worker.get("TAMREEDY_RELEASE") == RELEASE_VERSION,
-          "API/Worker release version differs from RC6")
+          "API/Worker release version differs from RC7")
     check(api.get("ACCOUNTING_CURRENCY_CODE") == worker.get("ACCOUNTING_CURRENCY_CODE") == OPERATIONAL_CURRENCY,
           "Accounting currency differs from the supported operational cash currency")
     flags = ("LIVE_LOCATION_REDIS_ENABLED", "LOCATION_POSTGRES_FALLBACK_ENABLED", "SCHEDULED_VISITS_ENABLED",
@@ -179,6 +204,8 @@ def main(argv):
     command = argv[1]
     if command == "bundle":
         verify_bundle(*map(Path, argv[2:]))
+    elif command == "acceptance":
+        verify_acceptance(load(Path(argv[2])))
     elif command == "compose":
         validate_compose(json.load(sys.stdin), argv[2])
     elif command == "migrations":
