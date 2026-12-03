@@ -18,6 +18,7 @@ export class RequestRecordService {
         ST_Y(r.location::geometry) AS latitude,ST_X(r.location::geometry) AS longitude,
         r.currency_code,r.amount_due,r.payment_status,r.paid_at,
         EXISTS(SELECT 1 FROM clinical_visit_notes cn WHERE cn.request_id=r.id
+          AND cn.assignment_id=a.id AND length(btrim(cn.clinical_notes))>0
           AND cn.status IN ('SUBMITTED','FINALIZED','AMENDED')
           AND cn.nurse_user_id=(SELECT n.user_id FROM nurses n WHERE n.id=a.nurse_id)) AS clinical_note_submitted,
         (SELECT count(*)::int FROM care_request_items ci WHERE ci.request_id=r.id) AS service_item_count,
@@ -29,7 +30,8 @@ export class RequestRecordService {
         cash.collected_amount,cash.last_collected_at
         FROM care_requests r
         LEFT JOIN LATERAL (SELECT * FROM request_assignments WHERE request_id=r.id
-          ORDER BY EXISTS (SELECT 1 FROM visits av WHERE av.assignment_id=request_assignments.id AND av.arrived_at IS NOT NULL) DESC,
+          ORDER BY (status IN ('ACTIVE','RESERVED')) DESC,
+          EXISTS (SELECT 1 FROM visits av WHERE av.assignment_id=request_assignments.id AND av.arrived_at IS NOT NULL) DESC,
           accepted_at DESC,id DESC LIMIT 1) a ON true
         LEFT JOIN visits v ON v.assignment_id=a.id
         LEFT JOIN LATERAL (SELECT sum(amount) AS collected_amount,max(created_at) AS last_collected_at

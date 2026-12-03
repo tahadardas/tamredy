@@ -97,8 +97,8 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
   await dispatch.transition(winner.user,assignment,'start');
   await assert.rejects(dispatch.transition(winner.user,assignment,'complete'),
     error=>error.getResponse?.().code==='CLINICAL_VISIT_NOTE_REQUIRED');
-  await q(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes)
-    VALUES($1,$2,$3,'SUBMITTED','تمت الخدمة')`,[request.id,beneficiary.id,winner.user]);
+  await q(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes,assignment_id)
+    VALUES($1,$2,$3,'SUBMITTED','تمت الخدمة',$4)`,[request.id,beneficiary.id,winner.user,assignment]);
   await new RequestItemsService(db).recordOutcome(winner.user,request.id,items[0].id,
     {status:'COMPLETED',performedQuantity:2,actualMinutes:1,note:'تم التنفيذ'});
   await dispatch.transition(winner.user,assignment,'complete');

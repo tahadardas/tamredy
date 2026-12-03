@@ -3,6 +3,10 @@ import test from 'node:test';
 import { RequestRecordController } from '../dist/admin/request-record.controller.js';
 import { RequestRecordService } from '../dist/admin/request-record.service.js';
 import { cancelRequest } from '../dist/requests/cancellation.service.js';
+import { HealthRecordsService } from '../dist/health-records/health-records.service.js';
+import { SafeAbortRepository } from '../dist/safety/safe-abort.repository.js';
+import { SafeAbortService } from '../dist/safety/safe-abort.service.js';
+import { SafetyRepository } from '../dist/safety/safety.repository.js';
 import { buildPglite } from './helpers/migrated-pglite.mjs';
 import { configureBilling } from './helpers/billing-fixture.mjs';
 
@@ -77,7 +81,23 @@ test('only an admin may close a stalled visit with no delivered service, billing
     assert.equal((await one('SELECT count(*)::int AS count FROM request_cancellations WHERE request_id=$1',[id])).count,0);
   }
 
+  const aborted=await request('ASSIGNED');
+  const abortedAssignment=(await one('INSERT INTO request_assignments(request_id,nurse_id) VALUES($1,$2) RETURNING id',
+    [aborted,nurse])).id;
+  const aborts=new SafeAbortService(new SafeAbortRepository(db),new SafetyRepository(db));
+  const interrupted=await aborts.abort(nurseUser,abortedAssignment,{reason:'تعذر الاستمرار بأمان'});
+  await db.query("UPDATE incidents SET status='RESOLVED' WHERE request_id=$1",[aborted]);
+  assert.equal((await one('SELECT session_id FROM emergency_events WHERE id=$1',[interrupted.eventId])).session_id,null);
+  const abortedVersion=(await one('SELECT version FROM care_requests WHERE id=$1',[aborted])).version;
+  await assert.rejects(records.closeStalled(admin,aborted,reason,abortedVersion,'aborted'),
+    {response:{code:'STALLED_REQUEST_SAFETY_CASE_OPEN'}});
+
   const documented = await request('IN_SERVICE');
+  const previousAssignment=(await one(`INSERT INTO request_assignments(request_id,nurse_id,status,accepted_at,released_at)
+    VALUES($1,$2,'RELEASED','2026-01-02T13:00:00Z','2026-01-02T13:10:00Z') RETURNING id`,
+  [documented,nurse])).id;
+  await db.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes,assignment_id)
+    VALUES($1,$2,$3,'SUBMITTED','ملاحظات الزيارة السابقة',$4)`,[documented,beneficiary,nurseUser,previousAssignment]);
   const documentedAssignment = (await one(`INSERT INTO request_assignments(request_id,nurse_id)
     VALUES($1,$2) RETURNING id`,[documented,nurse])).id;
   await db.query(`UPDATE care_requests SET pricing='{"basePrice":100,"includedMinutes":15,"perMinute":25}' WHERE id=$1`,[documented]);
@@ -91,17 +111,29 @@ test('only an admin may close a stalled visit with no delivered service, billing
   await assert.rejects(dispatch.completeDocumentedVisit(admin,documented,completion),
     {response:{code:'CLINICAL_VISIT_NOTE_REQUIRED'}});
   assert.throws(() => controller.completeDocumentedVisit({user:{id:patient,role:'PATIENT'}},documented,completion));
-  await db.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes)
-    VALUES($1,$2,$3,'SUBMITTED','تم تنفيذ الخدمة')`,[documented,beneficiary,nurseUser]);
+  const health=new HealthRecordsService(db);
+  await assert.rejects(health.getVisitNote(nurseUser,documented),{response:{code:'CLINICAL_NOTE_NOT_FOUND'}});
+  const note=await health.saveVisitNote(nurseUser,documented,{clinicalNotes:'توثيق الزيارة الحالية'});
+  assert.equal(note.assignment_id,documentedAssignment);
+  assert.equal((await health.getVisitNote(nurseUser,documented)).id,note.id);
+  assert.equal((await one('SELECT count(*)::int AS count FROM clinical_visit_notes WHERE request_id=$1',[documented])).count,2);
   await assert.rejects(dispatch.completeDocumentedVisit(admin,documented,{...completion,endedAtDamascus:'2026-01-02T20:00:00'}),
     {response:{code:'INVALID_ACTUAL_VISIT_END'}});
   await assert.rejects(dispatch.completeDocumentedVisit(admin,documented,{...completion,expectedVersion:2}),
     {response:{code:'REQUEST_STATE_CHANGED'}});
-  assert.equal((await dispatch.completeDocumentedVisit(admin,documented,completion)).status,'COMPLETED');
+  const [adminResult,nurseResult]=await Promise.all([
+    dispatch.completeDocumentedVisit(admin,documented,completion),
+    dispatch.transition(nurseUser,documentedAssignment,'complete'),
+  ]);
+  assert.equal(adminResult.status,'COMPLETED');
+  assert.equal(nurseResult.replayed,true);
   assert.equal((await dispatch.completeDocumentedVisit(admin,documented,completion)).replayed,true);
+  await assert.rejects(dispatch.completeDocumentedVisit(admin,documented,{...completion,reason:'سبب مختلف'}),
+    {response:{code:'DOCUMENTED_VISIT_ALREADY_COMPLETED'}});
   assert.deepEqual(await one(`SELECT r.status,r.service_minutes, i.status AS invoice_status, i.paid_amount::text
     FROM care_requests r JOIN invoices i ON i.request_id=r.id WHERE r.id=$1`,[documented]),
     {status:'COMPLETED',service_minutes:15,invoice_status:'ISSUED',paid_amount:'0.00'});
   assert.equal((await one(`SELECT count(*)::int AS count FROM audit_log
     WHERE target_id=$1 AND action='visit.admin_completed'`,[documented])).count,1);
+  assert.equal((await one('SELECT count(*)::int AS count FROM invoices WHERE request_id=$1',[documented])).count,1);
 });

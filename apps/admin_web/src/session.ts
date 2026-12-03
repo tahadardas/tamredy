@@ -124,6 +124,8 @@ const messages: Record<string, string> = {
   SAFETY_EVIDENCE_INTEGRITY_ERROR: 'تعذر التحقق من سلامة الحزمة. تواصل مع مسؤول النظام.',
   INVALID_ACTUAL_VISIT_END: 'أدخل وقت انتهاء فعليًا بعد بدء الخدمة وقبل الوقت الحالي.',
   DOCUMENTED_VISIT_BILLING_REVIEW_REQUIRED: 'توجد فاتورة أو حركة تحصيل أو نهاية مسجلة. راجع السجل قبل إعادة إكمال الزيارة.',
+  DOCUMENTED_VISIT_ALREADY_COMPLETED: 'الزيارة مكتملة. حدّث سجل الزيارة قبل إجراء أي تعديل.',
+  VISIT_FINANCIAL_RESERVATION_REVIEW_REQUIRED: 'يوجد حجز مالي يحتاج إلى مراجعة قبل إغلاق الزيارة.',
   CLINICAL_VISIT_NOTE_REQUIRED: 'على الممرض المكلّف إرسال التقرير السريري أولًا.',
   REQUEST_ITEMS_REQUIRE_OUTCOME: 'وثّق نتيجة كل خدمة قبل إكمال الزيارة.',
   REQUEST_STATE_CHANGED: 'تغيّرت حالة الطلب منذ فتحه. حدّث سجل الزيارة وراجع الحالة.',

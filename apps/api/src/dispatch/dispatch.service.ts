@@ -17,6 +17,7 @@ import { locationRejection, validLocation } from '../../../../packages/backend-p
 import { snapshotTravelDistance } from './travel-distance.js';
 import type { PoolClient } from 'pg';
 import { closeVisitSafetySessions } from '../requests/visit-safety-closure.js';
+import { assertVisitClosureReservations } from '../requests/visit-closure-reservations.js';
 
 interface AdminVisitCompletion {
   reason: string;
@@ -35,7 +36,28 @@ async function assertDocumentedVisitIsUnbilled(client: PoolClient, requestId: st
       AS has_billing
   `, [requestId,assignmentId])).rows[0];
   if (has_billing) conflict('DOCUMENTED_VISIT_BILLING_REVIEW_REQUIRED');
-  await closeVisitSafetySessions(client,requestId);
+  await assertVisitClosureReservations(client,requestId,assignmentId);
+  await closeVisitSafetySessions(client,requestId,assignmentId);
+}
+
+async function replayDocumentedVisit(client: PoolClient, actorId: string, requestId: string, input: AdminVisitCompletion) {
+  const replay=(await client.query<{assignment_id:string;outcome:string;reason:string}>(`
+    SELECT a.id AS assignment_id,v.outcome,a.reason
+    FROM request_status_transitions tr
+    JOIN request_assignments a ON a.request_id=tr.request_id AND a.id::text=tr.metadata->>'assignmentId'
+    JOIN visits v ON v.assignment_id=a.id
+    JOIN audit_log al ON al.target_id=tr.request_id AND al.target_type='care_request'
+      AND al.action='visit.admin_completed' AND al.actor_user_id=tr.actor_user_id
+      AND al.detail->>'assignmentId'=a.id::text AND al.detail->>'reason'=$4
+    WHERE tr.request_id=$1 AND tr.actor_user_id=$2 AND tr.from_version=$3
+      AND tr.actor_kind='ADMIN' AND tr.to_status='COMPLETED' AND tr.reason='VISIT_ADMIN_COMPLETED'
+      AND v.completed_at=($5::timestamp AT TIME ZONE 'Asia/Damascus')
+      AND (al.detail->>'actualEndedAt')::timestamptz=v.completed_at
+    LIMIT 1
+  `,[requestId,actorId,input.expectedVersion,input.reason,input.endedAtDamascus])).rows[0];
+  if (!replay) conflict('DOCUMENTED_VISIT_ALREADY_COMPLETED');
+  return {requestId,assignmentId:replay.assignment_id,status:'COMPLETED',visitOutcome:replay.outcome,
+    visitOutcomeReason:replay.reason,replayed:true};
 }
 
 @Injectable()
@@ -269,7 +291,9 @@ export class DispatchService {
 
   completeDocumentedVisit(adminId: string, requestId: string, input: AdminVisitCompletion) {
     const reason = input.reason.trim();
-    if (!reason || reason.length > 500) invalid('ADMINISTRATIVE_REASON_AND_VERSION_REQUIRED');
+    if (!reason || reason.length > 500 || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion<1) {
+      invalid('ADMINISTRATIVE_REASON_AND_VERSION_REQUIRED');
+    }
     return this.transitionAssignment(adminId, requestId, 'complete', undefined, {...input,reason});
   }
 
@@ -284,25 +308,38 @@ export class DispatchService {
     const target=specs[action];
     const estimate = action === 'depart' ? await this.estimateDeparture(userId, targetId, options?.deviceSessionId) : null;
     const result = await this.db.transaction(async c => {
+      const requestFields='id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m,search_max_location_seconds,search_max_accuracy_meters';
+      const adminRequest=admin ? (await c.query(`
+        SELECT ${requestFields} FROM care_requests WHERE id=$1
+          AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND role='ADMIN' AND status='ACTIVE') FOR UPDATE
+      `,[targetId,userId])).rows[0] : null;
+      if (admin) {
+        if (!adminRequest) missing();
+        if (adminRequest.status==='COMPLETED') return replayDocumentedVisit(c,userId,targetId,admin);
+        if (admin.expectedVersion!==adminRequest.version) conflict('REQUEST_STATE_CHANGED');
+      }
       const assignmentLookup=await c.query(`SELECT a.id AS assignment_id,a.request_id,a.nurse_id,n.user_id AS nurse_user_id
         FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
-        WHERE ${admin ? `a.request_id=$1 AND (a.status='ACTIVE' OR EXISTS (
-          SELECT 1 FROM visits v WHERE v.assignment_id=a.id AND v.completed_at IS NOT NULL
-        )) AND EXISTS (SELECT 1 FROM users WHERE id=$2 AND role='ADMIN' AND status='ACTIVE')`
+        WHERE ${admin ? "a.request_id=$1 AND a.status='ACTIVE'"
           : 'a.id=$1 AND n.user_id=$2'}
-        ORDER BY (a.status='ACTIVE') DESC,a.accepted_at DESC,a.id LIMIT 1`,[targetId,userId]);
+        LIMIT 1`,admin?[targetId]:[targetId,userId]);
       if(!assignmentLookup.rowCount) missing();
       const {assignment_id:assignmentId,request_id:requestId,nurse_id:nurseId,nurse_user_id:nurseUserId}=assignmentLookup.rows[0];
-      const rr=await c.query('SELECT id,status,booking_mode,version,requester_user_id,pricing,promo_snapshot,price_amount,currency_code,commission_bps,commission_bps_applied,travel_distance_m,search_max_location_seconds,search_max_accuracy_meters FROM care_requests WHERE id=$1 FOR UPDATE',[requestId]);
-      const request=rr.rows[0];
+      const request=adminRequest??(await c.query(
+        `SELECT ${requestFields} FROM care_requests WHERE id=$1 FOR UPDATE`,[requestId],
+      )).rows[0];
       await c.query('SELECT id FROM nurses WHERE id=$1 FOR UPDATE',[nurseId]);
       const assignment=await c.query(`SELECT id,status,commission_policy_snapshot,
         planned_start_at IS NULL OR planned_start_at
           - travel_buffer_before_minutes*interval '1 minute'<=statement_timestamp() AS may_depart
         FROM request_assignments WHERE id=$1 FOR UPDATE`,[assignmentId]);
-      if(request?.status===target.to && assignment.rowCount) {
+      if(!admin && request?.status===target.to && assignment.rowCount) {
         const visit=action==='complete' ? (await c.query(`SELECT v.outcome,a.reason
-          FROM visits v JOIN request_assignments a ON a.id=v.assignment_id WHERE a.id=$1`,[assignmentId])).rows[0] : null;
+          FROM visits v JOIN request_assignments a ON a.id=v.assignment_id
+          JOIN request_status_transitions tr ON tr.request_id=a.request_id AND tr.to_status='COMPLETED'
+            AND tr.metadata->>'assignmentId'=a.id::text
+          WHERE a.id=$1 AND v.completed_at IS NOT NULL`,[assignmentId])).rows[0] : null;
+        if (action==='complete' && !visit) conflict('ASSIGNMENT_INACTIVE');
         return {requestId,assignmentId,status:target.to,visitOutcome:visit?.outcome??null,
           visitOutcomeReason:visit?.reason??null,replayed:true};
       }
@@ -311,7 +348,6 @@ export class DispatchService {
         conflict('ASSIGNMENT_INACTIVE');
       }
       if(request?.status!==target.from) conflict('INVALID_STATE_TRANSITION');
-      if (admin && admin.expectedVersion !== request.version) conflict('REQUEST_STATE_CHANGED');
       if (action === 'depart' && (assignmentStatus === 'RESERVED' || request.booking_mode === 'SCHEDULED')) {
         const eligibility = await this.eligibility.evaluate(nurseId,requestId,{context:'DEPART'},c);
         if (!eligibility.eligible) {
@@ -408,15 +444,16 @@ export class DispatchService {
           WITH requested_end AS (SELECT $2::timestamp AT TIME ZONE 'Asia/Damascus' AS at)
           SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS value
           FROM requested_end JOIN visits v ON v.assignment_id=$1
-          WHERE at>v.started_at AND at<=statement_timestamp()
+          WHERE at>v.started_at AND at<statement_timestamp()
         `, [assignmentId,admin.endedAtDamascus])).rows[0]?.value : null;
         if (admin) {
           if (!endedAt) conflict('INVALID_ACTUAL_VISIT_END');
           await assertDocumentedVisitIsUnbilled(c,requestId,assignmentId);
         }
         const notes = await c.query(`SELECT 1 FROM clinical_visit_notes
-          WHERE request_id=$1 AND status IN ('SUBMITTED','FINALIZED','AMENDED')
-          AND ($2::uuid IS NULL OR nurse_user_id=$2)`, [requestId,admin ? nurseUserId : null]);
+          WHERE request_id=$1 AND nurse_user_id=$2 AND assignment_id=$3
+          AND status IN ('SUBMITTED','FINALIZED','AMENDED') AND length(btrim(clinical_notes))>0 FOR SHARE`,
+        [requestId,nurseUserId,assignmentId]);
         if (!notes.rowCount) conflict('CLINICAL_VISIT_NOTE_REQUIRED');
 
         const outcomeItems = await c.query(
@@ -543,7 +580,7 @@ export class DispatchService {
       return {requestId,assignmentId,status:target.to,visitOutcome:visitOutcome?.outcome??null,
         visitOutcomeReason:visitOutcome?.reason??null,replayed:false};
     });
-    if (result.departureConflict) throw new ConflictException(result.departureConflict);
+    if ('departureConflict' in result && result.departureConflict) throw new ConflictException(result.departureConflict);
     return result;
   }
 }

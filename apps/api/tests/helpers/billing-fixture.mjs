@@ -53,8 +53,9 @@ export async function recordExecution(db,{requestId,beneficiaryId,nurseUserId,se
   await db.query(`INSERT INTO care_request_items(
     request_id,service_id,quantity,unit_price,expected_minutes,item_status,performed_quantity,clinical_requirements_snapshot)
     VALUES($1,$2,1,$3,30,'COMPLETED',1,'{}')`,[requestId,serviceId,unitPrice]);
-  await db.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes)
-    VALUES($1,$2,$3,'SUBMITTED','تم تنفيذ الخدمة')`,[requestId,beneficiaryId,nurseUserId]);
+  await db.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes,assignment_id)
+    SELECT $1,$2,$3,'SUBMITTED','تم تنفيذ الخدمة',id FROM request_assignments WHERE request_id=$1 AND status='ACTIVE'`,
+  [requestId,beneficiaryId,nurseUserId]);
   if(visitTime) await db.query(`UPDATE visits SET arrived_at=$2::timestamptz-interval '1 minute',
     started_at=$2 WHERE assignment_id=(SELECT id FROM request_assignments WHERE request_id=$1)`,
   [requestId,visitTime]);

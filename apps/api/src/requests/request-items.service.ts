@@ -26,15 +26,20 @@ export class RequestItemsService {
     itemId: string,
     input: RecordItemOutcomeInput,
   ) {
-    const item = (await client.query(`SELECT cri.id,cri.quantity,cri.item_status,cr.status AS request_status,
-      a.id AS assignment_id,n.id AS nurse_id
-      FROM care_request_items cri JOIN care_requests cr ON cr.id=cri.request_id
-      JOIN request_assignments a ON a.request_id=cr.id AND a.status='ACTIVE'
-      JOIN nurses n ON n.id=a.nurse_id
-      WHERE cri.id=$1 AND cri.request_id=$2 AND n.user_id=$3 FOR UPDATE OF cri,cr,a`,
-    [itemId,requestId,nurseUserId])).rows[0];
+    const request=(await client.query<{status:string}>(
+      'SELECT status FROM care_requests WHERE id=$1 FOR UPDATE',[requestId],
+    )).rows[0];
+    if (!request) missing();
+    const assignment=await client.query(`
+      SELECT a.id FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
+      WHERE a.request_id=$1 AND a.status='ACTIVE' AND n.user_id=$2 FOR UPDATE OF a
+    `,[requestId,nurseUserId]);
+    if (!assignment.rowCount) missing();
+    if (request.status!=='IN_SERVICE') conflict('REQUEST_NOT_IN_SERVICE');
+    const item=(await client.query(`
+      SELECT id,quantity,item_status FROM care_request_items WHERE id=$1 AND request_id=$2 FOR UPDATE
+    `,[itemId,requestId])).rows[0];
     if (!item) missing();
-    if (item.request_status !== 'IN_SERVICE') conflict('REQUEST_NOT_IN_SERVICE');
     if (item.item_status !== 'PENDING') conflict('REQUEST_ITEM_ALREADY_FINALIZED');
 
     const note = input.note?.trim() || null;

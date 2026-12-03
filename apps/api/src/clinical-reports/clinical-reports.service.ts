@@ -63,11 +63,19 @@ export class ClinicalReportsService {
              cr.service_id, cr.status,
              b.owner_user_id, b.display_name AS ben_name, b.relationship, b.date_of_birth,
              b.gender, b.known_allergies, b.chronic_conditions,
-             ra.nurse_id, n.user_id AS nurse_user_id, u.phone_e164 AS nurse_phone,
+             ra.id AS assignment_id,ra.nurse_id,n.user_id AS nurse_user_id,u.phone_e164 AS nurse_phone,
              (SELECT nc.license_ref FROM nurse_credentials nc WHERE nc.nurse_id = n.id AND nc.approved = true ORDER BY nc.expires_at DESC LIMIT 1) AS license_ref
       FROM care_requests cr
       JOIN beneficiaries b ON b.id = cr.beneficiary_id
-      LEFT JOIN request_assignments ra ON ra.request_id = cr.id AND ra.status IN ('ACTIVE', 'COMPLETED')
+      LEFT JOIN LATERAL (
+        SELECT a.id,a.nurse_id FROM request_assignments a LEFT JOIN visits v ON v.assignment_id=a.id
+        WHERE a.request_id=cr.id AND (
+          a.status='ACTIVE' OR (cr.status='COMPLETED' AND v.completed_at IS NOT NULL
+            AND EXISTS (SELECT 1 FROM request_status_transitions tr WHERE tr.request_id=cr.id
+              AND tr.to_status='COMPLETED' AND tr.metadata->>'assignmentId'=a.id::text))
+        )
+        ORDER BY (a.status='ACTIVE') DESC,a.accepted_at DESC,a.id LIMIT 1
+      ) ra ON true
       LEFT JOIN nurses n ON n.id = ra.nurse_id
       LEFT JOIN users u ON u.id = n.user_id
       WHERE cr.id = $1
@@ -106,9 +114,10 @@ export class ClinicalReportsService {
       SELECT id, status, clinical_notes, patient_response, followup_recommendations,
              materials_used, version, submitted_at, updated_at
       FROM clinical_visit_notes
-      WHERE request_id = $1
-    `, [requestId])).rows[0] ?? {
-      clinical_notes: 'تمت الزيارة التمريضية بنجاح وفق التعليمات المقررة.',
+      WHERE request_id=$1 AND assignment_id=$2 AND nurse_user_id=$3
+        AND status IN ('SUBMITTED','FINALIZED','AMENDED')
+    `, [requestId,row.assignment_id,row.nurse_user_id])).rows[0] ?? {
+      clinical_notes: 'لا توجد ملاحظات سريرية معتمدة مرتبطة بهذه الزيارة.',
       materials_used: [],
       version: 1,
     };

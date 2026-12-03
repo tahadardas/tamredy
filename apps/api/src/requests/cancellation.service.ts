@@ -9,6 +9,7 @@ import { closeOpenOffers } from '../dispatch/offer-outbox.js';
 import { transitionRequest } from './request-lifecycle.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
 import { closeVisitSafetySessions } from './visit-safety-closure.js';
+import { assertVisitClosureReservations } from './visit-closure-reservations.js';
 
 type Evidence = {
   status: string;
@@ -130,7 +131,7 @@ async function executeCancellation(
     nurseUserId = nurse.rows[0]?.user_id;
     await client.query('SELECT id FROM request_assignments WHERE id=$1 FOR UPDATE', [assignment.id]);
   }
-  if (stalled) await prepareStalledRequestClosure(client, requestId);
+  if (stalled) await prepareStalledRequestClosure(client,requestId,assignment?.id);
 
   // PostgreSQL captures one decision time after all contested locks have been acquired.
   const snapshot = (await client.query(`WITH decision AS (SELECT statement_timestamp() AS at)
@@ -233,7 +234,7 @@ async function executeCancellation(
   return response(written.rows[0], false);
 }
 
-async function prepareStalledRequestClosure(client: PoolClient, requestId: string) {
+async function prepareStalledRequestClosure(client: PoolClient, requestId: string, assignmentId?:string) {
   const evidence = (await client.query(`
     SELECT
       EXISTS (SELECT 1 FROM care_requests WHERE id=$1 AND (billed_at IS NOT NULL OR paid_at IS NOT NULL
@@ -247,8 +248,8 @@ async function prepareStalledRequestClosure(client: PoolClient, requestId: strin
   `, [requestId])).rows[0];
   if (evidence.has_service_or_bill) conflict('STALLED_REQUEST_REQUIRES_SERVICE_OR_BILL_REVIEW');
 
-  await closeVisitSafetySessions(client,requestId);
-  await client.query(`UPDATE visits v SET completed_at=now(), outcome='NOT_PERFORMED'
-    FROM request_assignments a WHERE a.id=v.assignment_id AND a.request_id=$1
-    AND v.completed_at IS NULL AND v.outcome IS NULL`, [requestId]);
+  await assertVisitClosureReservations(client,requestId,assignmentId);
+  await closeVisitSafetySessions(client,requestId,assignmentId);
+  if (assignmentId) await client.query(`UPDATE visits SET completed_at=now(),outcome='NOT_PERFORMED'
+    WHERE assignment_id=$1 AND completed_at IS NULL AND outcome IS NULL`, [assignmentId]);
 }

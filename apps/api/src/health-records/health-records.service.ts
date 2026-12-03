@@ -318,24 +318,26 @@ export class HealthRecordsService {
 
   /** Saves visit note with 24h amendment window & version history */
   async saveVisitNote(nurseUserId: string, requestId: string, dto: VisitNoteInputDto, isDraft = false) {
-    const reqRes = await this.db.query(`
-      SELECT cr.id, cr.beneficiary_id, ra.nurse_id, n.user_id AS nurse_user_id
-      FROM care_requests cr
-      JOIN request_assignments ra ON ra.request_id = cr.id AND ra.status = 'ACTIVE'
-      JOIN nurses n ON n.id = ra.nurse_id
-      JOIN beneficiaries b ON b.id=cr.beneficiary_id AND b.consent_status='GRANTED'
-      WHERE cr.id=$1 AND n.user_id=$2 AND cr.status IN ('ARRIVED','IN_SERVICE')
-    `, [requestId,nurseUserId]);
-
-    if (!reqRes.rowCount) throw new NotFoundException({ code: 'ACTIVE_ASSIGNMENT_NOT_FOUND' });
-    if (reqRes.rows[0].nurse_user_id !== nurseUserId) throw new ForbiddenException({ code: 'NOT_ASSIGNED_NURSE' });
-
-    const beneficiaryId = reqRes.rows[0].beneficiary_id;
-
+    if (!isDraft && !dto.clinicalNotes.trim()) {
+      throw new BadRequestException({code:'CLINICAL_VISIT_NOTE_REQUIRED'});
+    }
     return this.db.transaction(async client => {
+      // The visit can be completed or reassigned while a note is in flight.
+      // Lock the request before resolving its current assignment.
+      const request=(await client.query<{beneficiary_id:string}>(`
+        SELECT beneficiary_id FROM care_requests WHERE id=$1 AND status IN ('ARRIVED','IN_SERVICE') FOR UPDATE
+      `,[requestId])).rows[0];
+      if (!request) throw new NotFoundException({code:'ACTIVE_ASSIGNMENT_NOT_FOUND'});
+      const beneficiaryId=request.beneficiary_id;
+      const assignment=(await client.query<{id:string}>(`
+        SELECT a.id FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
+        JOIN beneficiaries b ON b.id=$3 AND b.consent_status='GRANTED'
+        WHERE a.request_id=$1 AND a.status='ACTIVE' AND n.user_id=$2 FOR UPDATE OF a
+      `,[requestId,nurseUserId,beneficiaryId])).rows[0];
+      if (!assignment) throw new NotFoundException({code:'ACTIVE_ASSIGNMENT_NOT_FOUND'});
       const existing = await client.query(
-        `SELECT * FROM clinical_visit_notes WHERE request_id = $1 FOR UPDATE`,
-        [requestId],
+        `SELECT * FROM clinical_visit_notes WHERE assignment_id=$1 AND nurse_user_id=$2 FOR UPDATE`,
+        [assignment.id,nurseUserId],
       );
 
       if (!existing.rowCount) {
@@ -344,9 +346,9 @@ export class HealthRecordsService {
           INSERT INTO clinical_visit_notes(
             request_id, beneficiary_id, nurse_user_id, status, services_performed,
             clinical_notes, materials_used, patient_response, followup_recommendations,
-            submitted_at, finalized_at
+            submitted_at, finalized_at, assignment_id
           )
-          VALUES($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11)
+          VALUES($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12)
           RETURNING *
         `, [
           requestId,
@@ -360,6 +362,7 @@ export class HealthRecordsService {
           dto.followupRecommendations ?? null,
           isDraft ? null : new Date().toISOString(),
           isDraft ? null : new Date().toISOString(),
+          assignment.id,
         ]);
         await client.query(`INSERT INTO health_record_access_audit(
           actor_user_id,beneficiary_id,request_id,action,context_reason
@@ -405,6 +408,7 @@ export class HealthRecordsService {
             amendment_reason = $7,
             version = version + 1,
             status = $8,
+            submitted_at = CASE WHEN $8='DRAFT' THEN submitted_at ELSE coalesce(submitted_at,statement_timestamp()) END,
             updated_at = now()
         WHERE id = $1
         RETURNING *
@@ -429,16 +433,23 @@ export class HealthRecordsService {
 
   /** Gets visit clinical note and its version history */
   async getVisitNote(actorUserId: string, requestId: string) {
+    const request=(await this.db.query<{beneficiary_id:string}>(
+      'SELECT beneficiary_id FROM care_requests WHERE id=$1',[requestId],
+    )).rows[0];
+    if (!request) throw new NotFoundException({code:'CLINICAL_NOTE_NOT_FOUND'});
+    const access=await this.assertBeneficiaryAccess(actorUserId,request.beneficiary_id,'VIEW_VISIT_NOTE',requestId);
     const noteRes = await this.db.query(`
       SELECT n.*
       FROM clinical_visit_notes n
-      WHERE n.request_id = $1
-    `, [requestId]);
+      LEFT JOIN request_assignments a ON a.id=n.assignment_id AND a.request_id=n.request_id
+      WHERE n.request_id=$1
+        AND (NOT $2::boolean OR (n.nurse_user_id=$3 AND a.status='ACTIVE'))
+      ORDER BY (a.status='ACTIVE') DESC NULLS LAST,a.accepted_at DESC NULLS LAST,n.created_at DESC,n.id
+      LIMIT 1
+    `, [requestId,access.isAssignedNurse,actorUserId]);
 
     if (!noteRes.rowCount) throw new NotFoundException({ code: 'CLINICAL_NOTE_NOT_FOUND' });
     const note = noteRes.rows[0];
-
-    await this.assertBeneficiaryAccess(actorUserId, note.beneficiary_id, 'VIEW_VISIT_NOTE', requestId);
 
     const versions = await this.db.query(`
       SELECT id, version_number, amended_by, amendment_reason, amended_at

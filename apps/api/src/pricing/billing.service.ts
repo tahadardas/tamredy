@@ -205,11 +205,19 @@ export class BillingService {
         invoiceVersion:previous.invoice_version, currencyCode:previous.currency_code, replayed:true };
     }
 
+    const request=await client.query(`
+      SELECT r.id FROM care_requests r WHERE r.id=$1 AND EXISTS (
+        SELECT 1 FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
+        WHERE a.request_id=r.id AND n.user_id=$2
+      ) FOR UPDATE OF r
+    `,[requestId,nurseUserId]);
+    if (!request.rowCount) throw new ConflictException({code:'INVOICE_NOT_COLLECTIBLE'});
     const row = (await client.query(`SELECT i.*,cr.requester_user_id,n.id AS nurse_id,v.id AS visit_id
       FROM invoices i JOIN care_requests cr ON cr.id=i.request_id
       JOIN visits v ON v.id=i.visit_id JOIN request_assignments a ON a.id=v.assignment_id
       JOIN nurses n ON n.id=a.nurse_id
-      WHERE i.request_id=$1 AND n.user_id=$2 FOR UPDATE OF i,cr`, [requestId,nurseUserId])).rows[0];
+      WHERE i.request_id=$1 AND n.user_id=$2 AND cr.status='COMPLETED' AND i.status<>'VOID'
+      FOR UPDATE OF i`, [requestId,nurseUserId])).rows[0];
     if (!row) throw new ConflictException({ code: 'INVOICE_NOT_COLLECTIBLE' });
     assertCashCurrency(row.currency_code);
     if (row.status === 'PAID') throw new ConflictException({ code: 'ALREADY_PAID' });
@@ -306,11 +314,13 @@ export class BillingService {
     if (!idempotencyKey || idempotencyKey.length > 128) {
       throw new BadRequestException({ code: 'IDEMPOTENCY_KEY_REQUIRED' });
     }
+    await client.query('SELECT id FROM care_requests WHERE id=$1 AND requester_user_id=$2 FOR UPDATE',[requestId,patientUserId]);
     const row = (await client.query(`SELECT i.*,cr.requester_user_id,a.nurse_id,n.user_id AS nurse_user_id
       FROM invoices i JOIN care_requests cr ON cr.id=i.request_id
       JOIN visits v ON v.id=i.visit_id JOIN request_assignments a ON a.id=v.assignment_id
       JOIN nurses n ON n.id=a.nurse_id
-      WHERE i.request_id=$1 AND cr.requester_user_id=$2 FOR UPDATE OF i,cr`, [requestId,patientUserId])).rows[0];
+      WHERE i.request_id=$1 AND cr.requester_user_id=$2 AND cr.status='COMPLETED' AND i.status<>'VOID'
+      FOR UPDATE OF i`, [requestId,patientUserId])).rows[0];
     if (!row) throw new ConflictException({ code: 'INVOICE_NOT_FOUND' });
     assertCashCurrency(row.currency_code);
     if (row.status === 'PAID') throw new ConflictException({ code: 'ALREADY_PAID' });
