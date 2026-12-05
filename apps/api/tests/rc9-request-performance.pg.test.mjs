@@ -82,30 +82,30 @@ test('RC9 batched request creation, offer reconciliation and commit-bound wake-u
   if(orders) await pool.query("UPDATE app_settings SET value=$1 WHERE key='orders'",[JSON.stringify(orders)]);
   else await pool.query("DELETE FROM app_settings WHERE key='orders'");
 
-  // A rolled back job never wakes a worker.
+  // A rolled back job never wakes a worker; a committed one does.
   await new Promise(r=>setTimeout(r,200));
   const quiet=wakeup.generation('dispatch');
+  const touch='UPDATE dispatch_jobs SET next_run_at=statement_timestamp() WHERE request_id=$1';
+  await assert.rejects(db.transaction(async q=>{await q.query(touch,[created.id]);throw new Error('abort');}),/abort/);
+  await new Promise(r=>setTimeout(r,300));
+  assert.equal(wakeup.generation('dispatch'),quiet);
+  await db.transaction(q=>q.query(touch,[created.id]));
+  await until(()=>wakeup.generation('dispatch')>quiet);
+
+  // Candidate classification: an already offered nurse is not evaluated or offered twice.
   let offeredNurse;
   const client=await pool.connect();
   let released=false;
   const release=()=>{if(!released){released=true;client.release(true);}};
   t.signal.addEventListener('abort',release);
-  try {
-  await client.query('BEGIN');
-  await client.query('UPDATE dispatch_jobs SET next_run_at=statement_timestamp() WHERE request_id=$1',[created.id]);
-  await new Promise(r=>setTimeout(r,200));
-  assert.equal(wakeup.generation('dispatch'),quiet,'notification must wait for COMMIT');
-  await client.query('ROLLBACK');
-  await new Promise(r=>setTimeout(r,200));
-  assert.equal(wakeup.generation('dispatch'),quiet);
-
-  // Candidate classification: an already offered nurse is not evaluated or offered twice.
   const nurseUser=(await pool.query(`INSERT INTO users(phone_e164,role,display_name)
     VALUES($1,'NURSE','ممرض اصطناعي') RETURNING id`,['+998'+String(Date.now()).slice(-10)])).rows[0].id;
   const nurse=(await pool.query(`INSERT INTO nurses(user_id,verified) VALUES($1,false) RETURNING id`,[nurseUser])).rows[0].id;
   await pool.query(`INSERT INTO nurse_locations(nurse_id,location,accuracy_m,location_source,captured_at,received_at,sequence_number)
     VALUES($1,ST_SetSRID(ST_MakePoint(36.25,33.5),4326)::geography,5,'GPS',now(),now(),1)`,[nurse]);
   const mine=list=>list.find(item=>item.nurseId===nurse);
+  try {
+  await client.query('BEGIN');
   let found=mine(await collectDispatchCandidates(client,created.id,3000));
   assert.equal(found.classification,'CHEAP_FILTER_REJECTED');
   assert.deepEqual(found.reasons,['NURSE_NOT_VERIFIED']);

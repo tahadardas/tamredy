@@ -12,7 +12,7 @@ const upgrades = [
   {from:'RC7',through:113,dbUrl:process.env.TEST_RC8_UPGRADE_DATABASE_URL,database:'tamreedy_test_upgrade_rc8',
     first:'114_rc8_clinical_execution_identity'},
   {from:'RC8',through:116,dbUrl:process.env.TEST_RC9_UPGRADE_DATABASE_URL,database:'tamreedy_test_upgrade_rc9',
-    first:'117_rc9_worker_wakeup'},
+    first:null},
 ];
 const sqlDirectory=new URL('../../../infra/db/migrations/',import.meta.url);
 
@@ -56,8 +56,7 @@ async function integrity(q) {
     'Missing duplicate billing exception guard');
   assert.ok(indexes.some(row=>row.tablename==='nurse_locations'&&/accepted_received_at/.test(row.indexdef)),
     'Missing durable accepted GPS point index');
-  const triggers=(await q("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).rows.map(row=>row.tgname);
-  for (const required of ['trg_dispatch_ready','trg_outbox_ready']) assert.ok(triggers.includes(required),'Missing '+required);
+
 }
 
 for (const {from,through,dbUrl,database,first} of upgrades) {
@@ -88,7 +87,9 @@ test(`${from} upgrade preserves historical records and installs release integrit
   const migrate=()=>execFileSync(process.execPath,[fileURLToPath(new URL('../../../infra/db/migrate.mjs',import.meta.url))],{
     encoding:'utf8',env:{...process.env,DATABASE_URL:dbUrl},
   });
-  assert.ok(migrate().includes("applied: "+first));
+  // RC9 ships no schema change, so upgrading an RC8 database must apply nothing.
+  if (first) assert.ok(migrate().includes("applied: "+first));
+  else assert.equal(migrate().trim(),'');
   assert.equal(migrate().trim(),'');
   const applied=(await q('SELECT name FROM schema_migrations ORDER BY name')).rows.map(row=>row.name);
   assert.deepEqual(applied,[...requiredMigrations].sort());

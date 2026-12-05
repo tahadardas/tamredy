@@ -1,9 +1,10 @@
 import pg from 'pg';
+import { wakeChannel } from '../../../packages/backend-policy/wake-signal.mjs';
 
 export type WakeChannel = 'dispatch' | 'outbox';
 const pgChannels: Record<string, WakeChannel> = {
-  tamreedy_dispatch_ready: 'dispatch',
-  tamreedy_outbox_ready: 'outbox',
+  [wakeChannel.dispatch]: 'dispatch',
+  [wakeChannel.outbox]: 'outbox',
 };
 
 export interface ListenerClient {

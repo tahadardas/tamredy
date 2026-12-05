@@ -1,6 +1,6 @@
 تحديث خادم تمريضي 3.1 RC9
 
-الترحيل 117 يضيف مشغّلات إيقاظ للـWorker فقط ولا يغيّر أي بيانات. يفتح كل Worker اتصال PostgreSQL إضافيًا مخصصًا للاستماع فوق DATABASE_POOL_MAX، فاحسبه ضمن max_connections. يمكن ضبط OUTBOX_REALTIME_BATCH_SIZE (الافتراضي 100، الأقصى 250) وOUTBOX_PUSH_BATCH_SIZE (الافتراضي 20، الأقصى 100). تأكد من إعداد النسخ الاحتياطي الدوري قبل الإطلاق.
+لا يضيف RC9 أي ترحيل جديد على RC8. يفتح كل Worker اتصال PostgreSQL إضافيًا مخصصًا للاستماع فوق DATABASE_POOL_MAX، فاحسبه ضمن max_connections. يمكن ضبط OUTBOX_REALTIME_BATCH_SIZE (الافتراضي 100، الأقصى 250) وOUTBOX_PUSH_BATCH_SIZE (الافتراضي 20، الأقصى 100). تأكد من إعداد النسخ الاحتياطي الدوري قبل الإطلاق.
 
 1. ارفع الملفات tamreedy-server.tar.gz وRELEASE_MANIFEST.json وSHA256SUMS.txt إلى مجلد نقل خاص، مثل /srv/tamreedy-transfer. ارفع server-images/tamreedy-images-linux.tar.gz فقط إذا كان متاحًا في البيان ويطابق معمارية خادمك. ملف ZIP بديل لنقل المصدر، ويستخدم الإجراء أدناه نسخة tar.gz المعتمدة للتحقق من الاستخراج.
 

@@ -1,6 +1,7 @@
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { perfStage } from '../../../../packages/backend-policy/perf-trace.mjs';
+import { createWakeSender, wakeChannelsFor } from '../../../../packages/backend-policy/wake-signal.mjs';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 const connectionFailureCodes = new Set(['57P01','57P02','57P03','ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT']);
@@ -25,6 +26,7 @@ function setting(name:string, fallback:number, minimum:number, maximum:number):n
 export class DbService implements OnModuleDestroy {
   private readonly pool: Pool;
   private readonly poolMax: number;
+  private readonly wake=createWakeSender((sql,params)=>this.pool.query(sql,params));
   constructor(@Optional() private readonly metrics?: OperationalMetricsService) {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
     this.poolMax=setting('DATABASE_POOL_MAX',20,1,100);
@@ -50,7 +52,10 @@ export class DbService implements OnModuleDestroy {
     let destroy=false;
     const started=performance.now();
     try {
-      return await client.query<T>(sql,params);
+      const result=await client.query<T>(sql,params);
+      const channels=wakeChannelsFor(sql);
+      if (channels.length) void this.wake(channels);
+      return result;
     } catch (error) {
       destroy=this.connectionFailed(error);
       throw error;
@@ -90,12 +95,20 @@ export class DbService implements OnModuleDestroy {
     const client = await this.acquire();
     let transactionStarted=false;
     let destroy=false;
+    const channels=new Set<string>();
+    const original=client.query;
+    client.query=((...args:unknown[])=>{
+      for (const channel of wakeChannelsFor(args[0])) channels.add(channel);
+      return Reflect.apply(original,client,args);
+    }) as PoolClient['query'];
     try {
       await client.query('BEGIN');
       transactionStarted=true;
       const result=await run(client);
       await client.query('COMMIT');
       transactionStarted=false;
+      // Only committed work wakes a worker; a rollback never reaches this line.
+      if (channels.size) void this.wake(channels);
       return result;
     } catch (error) {
       destroy=this.connectionFailed(error);
@@ -107,7 +120,7 @@ export class DbService implements OnModuleDestroy {
         }
       }
       throw error;
-    } finally { client.release(destroy); }
+    } finally { client.query=original; client.release(destroy); }
   }
   async onModuleDestroy(): Promise<void> { await this.pool.end(); }
 }

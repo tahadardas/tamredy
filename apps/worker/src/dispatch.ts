@@ -2,6 +2,7 @@ import { collectDispatchCandidates, diagnoseExclusions } from './dispatch-candid
 import type pg from 'pg';
 import { runOpenSearch } from './open-dispatch.ts';
 import { locationContext, locationContextColumns } from './live-location.ts';
+import { wakeChannel } from '../../../packages/backend-policy/wake-signal.mjs';
 import { perfStage } from '../../../packages/backend-policy/perf-trace.mjs';
 import { featureCapabilities } from '../../../packages/backend-policy/capabilities.mjs';
 
@@ -189,7 +190,11 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     `,[requestId,reconcileSeconds]);
 
     await c.query('COMMIT');
-    if (emittedCount) perfStage('worker.dispatch_transaction', performance.now() - claimed);
+    if (emittedCount) {
+      perfStage('worker.dispatch_transaction', performance.now() - claimed);
+      // Sent after COMMIT; if it is lost the realtime and push loops still poll.
+      await c.query("SELECT pg_notify($1,'')", [wakeChannel.outbox]).catch(() => {});
+    }
     return true;
   } catch (e) {
     await c.query('ROLLBACK');
