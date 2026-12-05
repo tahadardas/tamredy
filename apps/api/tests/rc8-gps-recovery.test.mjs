@@ -68,12 +68,18 @@ test('missing GPS hash, GEO, and due checkpoint recover from the last committed 
   const assertRestored=async()=>{
     assert.equal(await redis.hget(key,'sequenceNumber'),'105');
     assert.equal(await redis.hget(key,'sessionId'),session);
-    assert.deepEqual(await redis.geopos('live:geo:nurses',nurse).then(x=>x.map(Boolean)),[true]);
+    const [position]=await redis.geopos('live:geo:nurses',nurse);
+    assert.ok(Math.abs(Number(position?.[0])-36.25)<0.00001);
+    assert.ok(Math.abs(Number(position?.[1])-33.5)<0.00001);
     assert.ok(await redis.pttl(key)<=received.getTime()+150000-Date.now()+100);
   };
   await reconcileLocationFences(pool,redis);
   await assertRestored();
   await redis.zrem('live:geo:nurses',nurse);
+  await reconcileLocationFences(pool,redis);
+  await assertRestored();
+
+  await redis.geoadd('live:geo:nurses',35.9,33.2,nurse);
   await reconcileLocationFences(pool,redis);
   await assertRestored();
 

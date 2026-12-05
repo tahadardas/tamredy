@@ -142,7 +142,7 @@ export async function reconcileLocationFences(pool:pg.Pool,redis:Redis):Promise<
   if (recent.rows.length) {
     const pipe=redis.pipeline();
     for (const row of recent.rows) {
-      pipe.hgetall(locationKey(row.nurse_id)).zscore(geoKey,row.nurse_id).zscore(expiryKey,row.nurse_id);
+      pipe.hgetall(locationKey(row.nurse_id)).geopos(geoKey,row.nurse_id).zscore(expiryKey,row.nurse_id);
     }
     const replies=await pipe.exec();
     if (!replies || replies.length!==recent.rows.length*3 || replies.some(([error])=>error)) {
@@ -154,9 +154,12 @@ export async function reconcileLocationFences(pool:pg.Pool,redis:Redis):Promise<
       if (!point) continue;
       const cached=decodeRedisLocation(replies[index*3]![1] as Record<string,string>);
       const needsGeo=Math.abs(point.latitude)<=85.05112878;
-      const geoMissing=replies[index*3+1]![1]===null;
+      const [position]=(replies[index*3+1]![1] as Array<[string,string]|null>);
+      // Redis coordinates are geohash cell centers, so exact equality would rewrite healthy entries.
+      const geoMatches=needsGeo ? !!position && Math.abs(Number(position[0])-point.longitude)<0.00001
+        && Math.abs(Number(position[1])-point.latitude)<0.00001 : !position;
       const expiry=Number(replies[index*3+2]![1]??0);
-      if (!sameAcceptedLocation(cached,point) || geoMissing===needsGeo ||
+      if (!sameAcceptedLocation(cached,point) || !geoMatches ||
           expiry!==point.recordedAt.getTime()+liveLocationTtlMs()) {
         missing.add(row.nurse_id);
       }
