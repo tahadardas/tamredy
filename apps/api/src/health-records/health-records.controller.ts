@@ -120,7 +120,7 @@ export class HealthRecordsController {
   @Get('beneficiaries/:id/health-record')
   async getProfile(
     @Request() r: AuthRequest,
-    @Param('id') beneficiaryId: string,
+    @Param('id',ParseUUIDPipe) beneficiaryId: string,
     @Query('requestId') requestId?: string,
   ) {
     return this.health.getBeneficiaryProfile(r.user!.id, beneficiaryId, requestId);
@@ -129,7 +129,7 @@ export class HealthRecordsController {
   @Put('beneficiaries/:id/health-record')
   async updateProfile(
     @Request() r: AuthRequest,
-    @Param('id') beneficiaryId: string,
+    @Param('id',ParseUUIDPipe) beneficiaryId: string,
     @Body() body: UpdateBeneficiaryProfileDto,
   ) {
     requireRole(r.user!, 'PATIENT');
@@ -139,7 +139,7 @@ export class HealthRecordsController {
   @Get('beneficiaries/:id/observations')
   async getObservations(
     @Request() r: AuthRequest,
-    @Param('id') beneficiaryId: string,
+    @Param('id',ParseUUIDPipe) beneficiaryId: string,
     @Query('type') observationType?: string,
     @Query('limit') limit?: string,
     @Query('requestId') requestId?: string,
@@ -152,7 +152,7 @@ export class HealthRecordsController {
   @HttpCode(201)
   async recordObservations(
     @Request() r: AuthRequest,
-    @Param('id') beneficiaryId: string,
+    @Param('id',ParseUUIDPipe) beneficiaryId: string,
     @Body() body: RecordObservationsDto,
   ) {
     return this.health.recordObservations(r.user!.id, beneficiaryId, body.requestId, body.observations, body.assignmentId, body.operationId);
@@ -161,7 +161,7 @@ export class HealthRecordsController {
   @Get('visits/:requestId/form-config')
   async getFormConfig(
     @Request() r: AuthRequest,
-    @Param('requestId') requestId: string,
+    @Param('requestId',ParseUUIDPipe) requestId: string,
   ) {
     requireRole(r.user!, 'NURSE');
     return this.health.getNurseFormConfig(requestId, r.user!.id);
@@ -171,7 +171,7 @@ export class HealthRecordsController {
   @HttpCode(201)
   async saveVisitNotes(
     @Request() r: AuthRequest,
-    @Param('requestId') requestId: string,
+    @Param('requestId',ParseUUIDPipe) requestId: string,
     @Body() body: SaveVisitNoteDto,
   ) {
     requireRole(r.user!, 'NURSE');

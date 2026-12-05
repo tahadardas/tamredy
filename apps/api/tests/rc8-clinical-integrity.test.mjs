@@ -33,7 +33,7 @@ test('clinical execution is assignment-scoped, auditable and replay-safe',async 
     clinicalNotes:'توثيق معدل',operationId:randomUUID(),amendmentReason:'سبب التحديث'});
   assert.equal(edited.version,2);
   assert.equal(edited.status,'AMENDED');
-  assert.equal((await health.saveVisitNote(nurseUser,request,noteIn)).clinical_notes,'توثيق قديم');
+  assert.deepEqual(await health.saveVisitNote(nurseUser,request,noteIn),first);
   await assert.rejects(health.saveVisitNote(nurseUser,request,{...noteIn,clinicalNotes:'نص مختلف'}),
     {response:{code:'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD'}});
   await assert.rejects(health.saveVisitNote(nurseUser,request,{...noteIn,operationId:randomUUID()}),

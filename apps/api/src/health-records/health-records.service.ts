@@ -372,8 +372,9 @@ export class HealthRecordsService {
         return replay.snapshot;
       }
       if (!access.writable) conflict('ASSIGNMENT_CONTEXT_CHANGED');
-      const current=(await client.query(`SELECT *,submitted_at < statement_timestamp()-interval '24 hours' AS amendment_expired
-        FROM clinical_visit_notes WHERE assignment_id=$1 AND nurse_user_id=$2 FOR UPDATE`,
+      const current=(await client.query(`SELECT n.id,n.status,n.version,n.submitted_at,to_jsonb(n) AS snapshot,
+        submitted_at < statement_timestamp()-interval '24 hours' AS amendment_expired
+        FROM clinical_visit_notes n WHERE assignment_id=$1 AND nurse_user_id=$2 FOR UPDATE`,
       [dto.assignmentId,nurseUserId])).rows[0];
       if ((current?.version??0)!==dto.expectedVersion) conflict('CLINICAL_NOTE_VERSION_CONFLICT');
 
@@ -397,20 +398,21 @@ export class HealthRecordsService {
       const nextStatus=submitted?'AMENDED':isDraft?'DRAFT':'SUBMITTED';
       let saved;
       if (current) {
-        const {amendment_expired: _,...snapshot}=current;
         await client.query(`INSERT INTO clinical_note_versions(note_id,version_number,snapshot,amended_by,amendment_reason)
-          VALUES($1,$2,$3::jsonb,$4,$5)`,[current.id,current.version,JSON.stringify(snapshot),nurseUserId,reason??'DRAFT_UPDATED']);
+          VALUES($1,$2,$3::jsonb,$4,$5)`,[current.id,current.version,JSON.stringify(current.snapshot),nurseUserId,reason??'DRAFT_UPDATED']);
         saved=(await client.query(`UPDATE clinical_visit_notes SET services_performed=$2::jsonb,clinical_notes=$3,
           materials_used=$4::jsonb,patient_response=$5,followup_recommendations=$6,amendment_reason=$7,status=$8,
           version=version+1,updated_at=statement_timestamp(),
           submitted_at=CASE WHEN $8='DRAFT' THEN submitted_at ELSE coalesce(submitted_at,statement_timestamp()) END
-          WHERE id=$1 AND version=$9 RETURNING *`,[current.id,...values,reason,nextStatus,dto.expectedVersion])).rows[0];
+          WHERE id=$1 AND version=$9 RETURNING to_jsonb(clinical_visit_notes) AS snapshot`,
+        [current.id,...values,reason,nextStatus,dto.expectedVersion])).rows[0]?.snapshot;
       } else {
         saved=(await client.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,assignment_id,
           status,services_performed,clinical_notes,materials_used,patient_response,followup_recommendations,submitted_at)
           VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9,$10,
-            CASE WHEN $5='DRAFT' THEN NULL ELSE statement_timestamp() END) RETURNING *`,
-        [requestId,access.beneficiaryId,nurseUserId,dto.assignmentId,nextStatus,...values])).rows[0];
+            CASE WHEN $5='DRAFT' THEN NULL ELSE statement_timestamp() END)
+          RETURNING to_jsonb(clinical_visit_notes) AS snapshot`,
+        [requestId,access.beneficiaryId,nurseUserId,dto.assignmentId,nextStatus,...values])).rows[0]?.snapshot;
       }
       if (!saved) conflict('CLINICAL_NOTE_VERSION_CONFLICT');
       await operation.complete([saved.id],saved.version);
