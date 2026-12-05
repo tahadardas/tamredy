@@ -21,3 +21,19 @@ export async function snapshotTravelDistance(client:PoolClient, requestId:string
   [requestId,location.longitude,location.latitude,roadFactor,location.capturedAt.toISOString(),location.source,
     pricingPolicyVersion,assignmentId]);
 }
+
+/** Records server-derived departure distance without changing the pricing snapshot. */
+export async function recordDepartureTravelEvidence(client: PoolClient, input: {
+  requestId: string; assignmentId: string; nurseUserId: string; location: LiveLocationSnapshot;
+}) {
+  const {requestId,assignmentId,nurseUserId,location}=input;
+  await client.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
+    SELECT r.id,$3,'billing.travel_departure_evidence_recorded',
+      jsonb_build_object('assignmentId',a.id,'distanceMeters',
+        round(ST_Distance(r.location,ST_SetSRID(ST_MakePoint($4::float8,$5::float8),4326)::geography)*$6::float8)::int,
+        'calculationMethod','GEODESIC_ROAD_FACTOR','roadFactor',$6::float8,
+        'locationCapturedAt',$7::timestamptz)
+    FROM care_requests r JOIN request_assignments a ON a.request_id=r.id AND a.id=$2
+    JOIN nurses n ON n.id=a.nurse_id AND n.user_id=$3 WHERE r.id=$1 AND a.status='ACTIVE'`,
+  [requestId,assignmentId,nurseUserId,location.longitude,location.latitude,roadFactor,location.capturedAt.toISOString()]);
+}

@@ -193,4 +193,48 @@ void main(){
     final parsed=TypedAssignmentSnapshot.fromJson({'assignment_id':'a','request_status':'SCHEDULED'});
     expect(parsed.exactLocationAuthorized,isFalse);
   });
+  test('adjusted paid invoice ignores stale response and reopens manual collection', () async {
+    final api=VisitCommandApi();
+    final bus=RealtimeEventBus();
+    final store=VisitStore(api:api,eventBus:bus,onActiveAssignmentChanged:(_){});
+    final seenReload=Completer<void>();
+    var seenReads=0;
+    var version=1;
+    api.read=(path) async {
+      if (path.endsWith('active-assignment')) {
+        return {'hasActive':false,'unpaidInvoices':[]};
+      }
+      seenReads++;
+      if (seenReads==2) seenReload.complete();
+      return {'requestId':'request-a','invoiceId':'bill-a','invoiceVersion':version,
+        'currencyCode':'SYP_NEW','cashCollectionSupported':true,'due':version==1?100:110,
+        'collected':100,'remaining':version==1?0:10,'paymentStatus':version==1?'PAID':'PARTIAL'};
+    };
+    try {
+      store.requestId='request-a';
+      store.phase=NurseVisitPhase.completed;
+      await store.loadBill();
+      expect(store.bill!.status,'PAID');
+      expect(store.canStartCashCollection,false);
+
+      bus.emit(eventId:'adjustment',type:'payment.invoice_adjusted',
+        payload:{'requestId':'request-a','invoiceId':'bill-a','invoiceVersion':2});
+      await seenReload.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(store.bill!.invoiceVersion,1);
+      expect(store.billIsStale,true);
+      expect(store.canStartCashCollection,false);
+
+      version=2;
+      await store.loadBill();
+      expect(store.bill!.invoiceVersion,2);
+      expect(store.bill!.status,'PARTIAL');
+      expect(store.canStartCashCollection,true);
+      expect(api.sentPath,isNull);
+    } finally {
+      store.dispose();
+      bus.dispose();
+    }
+  });
+
 }

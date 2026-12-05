@@ -23,6 +23,8 @@ class _InvoicePaymentScreenState extends State<InvoicePaymentScreen> {
   bool _loading = true;
   bool _busyTip = false;
   String? _error;
+  int _invoiceVersionFloor = 0;
+  int _loadGeneration = 0;
   StreamSubscription<RealtimeEvent>? _paymentSub;
 
   @override
@@ -31,12 +33,15 @@ class _InvoicePaymentScreenState extends State<InvoicePaymentScreen> {
     _load();
     // BUG-045: Live auto-refresh invoice status when nurse collects cash or issues tip/bill updates.
     _paymentSub = widget.session.eventBus
-        .whereType({'payment.paid', 'payment.partially_paid', 'payment.tip', 'visit.complete'})
+        .whereType({'payment.paid', 'payment.partially_paid', 'payment.tip', 'payment.invoice_adjusted', 'visit.complete'})
         .listen((evt) {
       final evtReqId = evt.payload['requestId']?.toString() ?? evt.payload['request_id']?.toString();
-      if (evtReqId == null || evtReqId.isEmpty || evtReqId == widget.requestId) {
-        unawaited(_load(silent: true));
+      if (evtReqId != widget.requestId) return;
+      final invoiceVersion = evt.payload['invoiceVersion'];
+      if (invoiceVersion is int && invoiceVersion > _invoiceVersionFloor) {
+        _invoiceVersionFloor = invoiceVersion;
       }
+      unawaited(_load(silent: true));
     });
   }
 
@@ -46,7 +51,12 @@ class _InvoicePaymentScreenState extends State<InvoicePaymentScreen> {
     super.dispose();
   }
 
+  bool _isCurrentBill(BillInfo bill) =>
+      (bill.invoiceVersion ?? 0) >= _invoiceVersionFloor &&
+      (bill.invoiceVersion ?? 0) >= (_bill?.invoiceVersion ?? 0);
+
   Future<void> _load({bool silent = false}) async {
+    final generation = ++_loadGeneration;
     if (!silent) {
       setState(() {
         _loading = true;
@@ -55,17 +65,17 @@ class _InvoicePaymentScreenState extends State<InvoicePaymentScreen> {
     }
     try {
       final b = await widget.session.finance.loadBill(widget.requestId);
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
-          _bill = b;
+          if (_isCurrentBill(b)) _bill = b;
           _loading = false;
           _error = null;
         });
       }
     } catch (e) {
-      if (mounted && !silent) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
-          _error = explainError(e, fallback: 'تعذر تحميل الفاتورة');
+          if (!silent || _bill == null) _error = explainError(e, fallback: 'تعذر تحميل الفاتورة');
           _loading = false;
         });
       }
@@ -78,7 +88,7 @@ class _InvoicePaymentScreenState extends State<InvoicePaymentScreen> {
     try {
       final updated = await widget.session.finance.applyTip(widget.requestId, amount);
       if (mounted) {
-        setState(() => _bill = updated);
+        if (_isCurrentBill(updated)) setState(() => _bill = updated);
         TamToast.show(
           context,
           amount == 0 ? 'تم إلغاء الإكرامية' : 'تمت إضافة الإكرامية (${formatMoney(amount, currency: updated.currencyCode)})',

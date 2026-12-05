@@ -2,6 +2,9 @@ import 'package:dio/dio.dart';
 import 'core/api_models.dart';
 
 const _codes = <String, String>{
+  'FINANCIAL_RESERVATION_INTEGRITY_ERROR': 'حجز الإسناد المالي غير مطابق. تواصل مع الإدارة.',
+  'BILLING_VERSION_CONFLICT': 'تغيرت بيانات الفاتورة. حدّثها ثم حاول مجدداً.',
+  'BILLING_REVIEW_REQUIRED': 'تحتاج الفاتورة إلى مراجعة مالية.',
   'LOGIN_INVALID': 'رقم الهاتف أو كلمة المرور غير صحيحة',
   'ACCOUNT_LOCKED': 'الحساب مقفل مؤقتًا بسبب محاولات خاطئة كثيرة. حاول بعد 15 دقيقة',
   'ACCOUNT_INACTIVE': 'الحساب موقوف. تواصل مع الإدارة',

@@ -28,6 +28,39 @@ export async function lockAndLoadFinancialPosition(
     [nurseId,currencyCode,excludedReservation??null])).rows[0];
 }
 
+/** Ensures an active acceptance replay still represents the hold recorded by assignment. */
+export async function assertAssignmentReservation(client: PoolClient, input: {
+  assignmentId:string; requestId:string; nurseId:string; currencyCode:string;
+  snapshot:{currencyCode?:unknown;reservationAmount?:unknown}|null;
+}) {
+  type Hold = {nurse_id:string; reference_id:string; status:string; amount:string;
+    currency_code:string; prepaid_amount:string; credit_amount:string};
+  let holds=(await client.query<Hold>(`SELECT nurse_id,reference_id,status,amount,currency_code,prepaid_amount,credit_amount
+    FROM financial_reservations WHERE assignment_id=$1 FOR SHARE`,[input.assignmentId])).rows;
+  if (!holds.length) {
+    // A legacy hold is usable only when its request/nurse identify exactly one historical assignment.
+    holds=(await client.query<Hold>(`SELECT nurse_id,reference_id,status,amount,currency_code,prepaid_amount,credit_amount
+      FROM financial_reservations WHERE assignment_id IS NULL AND nurse_id=$1 AND reference_id=$2::uuid::text
+      AND (SELECT count(*) FROM request_assignments WHERE nurse_id=$1 AND request_id=$2)=1 FOR SHARE`,
+    [input.nurseId,input.requestId])).rows;
+  }
+  const hold=holds[0];
+  const expected=input.snapshot?.reservationAmount;
+  if (holds.length!==1 || !hold || hold.status!=='HELD' || hold.nurse_id!==input.nurseId ||
+      hold.reference_id!==input.requestId || hold.currency_code!==input.currencyCode ||
+      input.snapshot?.currencyCode!==input.currencyCode || (typeof expected!=='string' && typeof expected!=='number')) {
+    conflict('FINANCIAL_RESERVATION_INTEGRITY_ERROR');
+  }
+  let matches=false;
+  try {
+    const amount=toMinor(hold.amount);
+    matches=amount===toMinor(expected) && amount===toMinor(hold.prepaid_amount)+toMinor(hold.credit_amount);
+  } catch {
+    // Corrupt amounts are conflicts in an existing assignment rather than invalid client input.
+  }
+  if (!matches) conflict('FINANCIAL_RESERVATION_INTEGRITY_ERROR');
+}
+
 /**
  * BUG-014: Centralized financial reservation lifecycle handler ensuring HELD
  * reservations are deterministically settled across completion, cancellation,

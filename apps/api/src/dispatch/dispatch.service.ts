@@ -1,3 +1,4 @@
+import { assertAssignmentReservation } from '../wallet/financial-reservations.service.js';
 import { recordUnresolvedTravel } from '../pricing/billing-exceptions.service.js';
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { NurseWorkStatusDerivationService } from '../nurses/nurse-work-status-derivation.service.js';
@@ -14,7 +15,7 @@ import { BillingService } from '../pricing/billing.service.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
 import { LiveLocationReadService, type LiveLocationSnapshot, haversineDistanceMeters } from '../live-location/live-location-read.service.js';
 import { locationRejection, validLocation } from '../../../../packages/backend-policy/live-location.mjs';
-import { snapshotTravelDistance } from './travel-distance.js';
+import { recordDepartureTravelEvidence, snapshotTravelDistance } from './travel-distance.js';
 import type { PoolClient } from 'pg';
 import { closeVisitSafetySessions } from '../requests/visit-safety-closure.js';
 import { assertVisitClosureReservations } from '../requests/visit-closure-reservations.js';
@@ -188,11 +189,8 @@ export class DispatchService {
         [requestId,nurseId,offerId])).rows[0];
         if (!assignment) conflict('ASSIGNMENT_REPLAY_UNVERIFIABLE');
         if (assignment.status==='ACTIVE' || assignment.status==='RESERVED') {
-          const hold=await c.query(`SELECT 1 FROM financial_reservations f
-            WHERE f.nurse_id=$2 AND f.reference_id=$3 AND (f.assignment_id=$1 OR (
-              f.assignment_id IS NULL AND (SELECT count(*) FROM request_assignments
-                WHERE request_id=$3::uuid AND nurse_id=$2)=1))`,[assignment.id,nurseId,requestId]);
-          if (!hold.rowCount) conflict('FINANCIAL_RESERVATION_REQUIRED');
+          await assertAssignmentReservation(c,{assignmentId:assignment.id,nurseId,requestId,
+            currencyCode:request.currency_code,snapshot:assignment.commission_policy_snapshot});
         }
         const snapshot = assignment.commission_policy_snapshot;
         const commissionEstimate = snapshot?.estimatedNurseShare == null ? null : {
@@ -415,12 +413,17 @@ export class DispatchService {
         let approvedEstimate=estimate && estimate.requestId===requestId && validLocation(estimate.location,
           request.search_max_location_seconds??120,request.search_max_accuracy_meters??100) ? estimate : null;
         if (approvedEstimate) {
-          const session=await c.query(`SELECT 1 FROM device_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+          const session=await c.query(`SELECT 1 FROM device_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE`,
           [approvedEstimate.location.sessionId,userId]);
           if (!session.rowCount) approvedEstimate=null;
         }
-        if (request.booking_mode==='SCHEDULED' && approvedEstimate) {
-          await snapshotTravelDistance(c,requestId,approvedEstimate.location,request.version,assignmentId);
+        if (approvedEstimate) {
+          if (request.booking_mode==='SCHEDULED') {
+            await snapshotTravelDistance(c,requestId,approvedEstimate.location,request.version,assignmentId);
+          }
+          if (request.pricing?.fees?.distanceEnabled===true && Number(request.pricing.fees.perKm)>0) {
+            await recordDepartureTravelEvidence(c,{requestId,assignmentId,nurseUserId:userId,location:approvedEstimate.location});
+          }
         }
         const duration = approvedEstimate?.duration ?? null;
         const provider = approvedEstimate?.provider ?? null;

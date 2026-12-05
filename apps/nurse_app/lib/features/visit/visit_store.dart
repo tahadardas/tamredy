@@ -36,6 +36,7 @@ class VisitStore extends ChangeNotifier {
       'visit.start',
       'visit.complete',
       'payment.paid',
+      'payment.invoice_adjusted',
       'payment.partially_paid',
       'payment.tip',
     }).listen(_onEvent);
@@ -89,7 +90,7 @@ class VisitStore extends ChangeNotifier {
   late final _cashOperations = PendingCashCollectionStore(api);
   bool get canStartCashCollection => !collecting && !billLoading && !billIsStale &&
       !_cashRecoveryBlocked && pendingCashCollection == null &&
-      (kDemoMode || bill?.cashCollectionSupported == true);
+      (kDemoMode || (bill?.cashCollectionSupported == true && bill?.status != 'PAID'));
   bool get canResumeCashCollection => !collecting && !billLoading && !billIsStale &&
       pendingCashCollection?.status == CashCollectionStatus.pending;
 
@@ -99,6 +100,8 @@ class VisitStore extends ChangeNotifier {
   Future<void>? _restoreInFlight;
   int _assignmentGeneration = 0;
   int _billGeneration = 0;
+  final _invoiceVersionFloor = <String, int>{};
+  String? _pendingAdjustedBill;
   CancelToken? _detailCancelToken;
   CancelToken? _restoreCancelToken;
 
@@ -138,6 +141,32 @@ class VisitStore extends ChangeNotifier {
       restoreActiveAssignment(force: true);
       return;
     }
+    if (ev.type == 'payment.invoice_adjusted') {
+      final invoiceId = ev.payload['invoiceId'];
+      final invoiceVersion = ev.payload['invoiceVersion'];
+      if (evReqId != null && evReqId.isNotEmpty && invoiceId is String && invoiceVersion is int) {
+        final known = _invoiceVersionFloor[invoiceId] ?? 0;
+        if (invoiceVersion <= known) return;
+        _invoiceVersionFloor.remove(invoiceId);
+        _invoiceVersionFloor[invoiceId] = invoiceVersion;
+        if (_invoiceVersionFloor.length > 128) _invoiceVersionFloor.remove(_invoiceVersionFloor.keys.first);
+        final viewed = bill?.requestId == evReqId || _collectionRequestId == evReqId ||
+            activeUnpaidInvoice?.requestId == evReqId ||
+            (requestId == evReqId && phase == NurseVisitPhase.completed);
+        if (viewed && (bill?.invoiceId != invoiceId || (bill?.invoiceVersion ?? 0) < invoiceVersion)) {
+          billIsStale = true;
+          notifyListeners();
+          if (collecting) {
+            _pendingAdjustedBill = evReqId;
+          } else {
+            unawaited(_reloadAdjustedBill(evReqId));
+          }
+        } else {
+          unawaited(restoreActiveAssignment(force: true));
+        }
+      }
+      return;
+    }
     if (ev.type.startsWith('payment.') && activeUnpaidInvoice != null && evReqId == activeUnpaidInvoice!.requestId) {
       loadBill(targetRequestId: activeUnpaidInvoice!.requestId);
       restoreActiveAssignment(force: true);
@@ -149,6 +178,16 @@ class VisitStore extends ChangeNotifier {
     } else if (ev.type == 'request.assigned') {
       restoreActiveAssignment(force: true);
     }
+  }
+
+  Future<void> _reloadAdjustedBill(String request) async {
+    final session = _sessionGeneration;
+    await restoreActiveAssignment(force: true);
+    if (session != _sessionGeneration) return;
+    if (bill?.requestId != request && _collectionRequestId != request &&
+        activeUnpaidInvoice?.requestId != request &&
+        (requestId != request || phase != NurseVisitPhase.completed)) return;
+    await loadBill(targetRequestId:request);
   }
 
   Future<void> activateFromAcceptedOffer(String reqId, String assignId) async {
@@ -639,6 +678,13 @@ class VisitStore extends ChangeNotifier {
       if (fetched.requestId != reqId || fetched.invoiceId == null || fetched.invoiceVersion == null) {
         throw const FormatException('بيانات الفاتورة غير مكتملة');
       }
+      final currentBill = bill;
+      final floor = _invoiceVersionFloor[fetched.invoiceId] ?? 0;
+      if (fetched.invoiceVersion! < floor ||
+          (currentBill?.invoiceId == fetched.invoiceId &&
+            (currentBill?.invoiceVersion ?? 0) > fetched.invoiceVersion!)) {
+        return null;
+      }
       bill = fetched;
       _collectionRequestId = reqId;
       error = null;
@@ -773,6 +819,9 @@ class VisitStore extends ChangeNotifier {
     } finally {
       if (session == _sessionGeneration && generation == _assignmentGeneration) {
         collecting = false;
+        final adjusted = _pendingAdjustedBill;
+        _pendingAdjustedBill = null;
+        if (adjusted != null) unawaited(_reloadAdjustedBill(adjusted));
         notifyListeners();
       }
     }
@@ -825,6 +874,8 @@ class VisitStore extends ChangeNotifier {
     _billGeneration++;
     pendingCashCollection = null;
     billIsStale = true;
+    _invoiceVersionFloor.clear();
+    _pendingAdjustedBill = null;
     _cashRecoveryBlocked = false;
     error = null;
     unpaidInvoices = const [];

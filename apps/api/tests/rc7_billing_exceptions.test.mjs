@@ -37,19 +37,55 @@ test('review does not charge without recorded evidence, and ledger correction is
   const assignment=await insert("INSERT INTO request_assignments(request_id,nurse_id,status) VALUES($1,$2,'RELEASED') RETURNING id",[request,nurse]);
   const visit=await insert('INSERT INTO visits(assignment_id) VALUES($1) RETURNING id',[assignment]);
   const invoice=await insert(`INSERT INTO invoices(request_id,visit_id,status,currency_code,subtotal,
-    discount_amount,surcharge_amount,distance_fee,tax_amount,total_amount,pricing_snapshot)
-    VALUES($1,$2,'ISSUED','SYP_NEW',99,0,0,0,10,110,$3::jsonb) RETURNING id`,[request,visit,JSON.stringify(policy)]);
+    discount_amount,surcharge_amount,distance_fee,tax_amount,total_amount,paid_amount,pricing_snapshot)
+    VALUES($1,$2,'PAID','SYP_NEW',99,0,0,0,10,110,110,$3::jsonb) RETURNING id`,[request,visit,JSON.stringify(policy)]);
   for (let attempt=0;attempt<2;attempt++) await db.transaction(c=>recordUnresolvedTravel(c,visit,assignment,invoice));
   const pending=await db.query('SELECT id FROM billing_exceptions WHERE invoice_id=$1',[invoice]);
   assert.equal(pending.rows.length,1);
   const id=pending.rows[0].id, key=randomUUID();
   const review=new BillingExceptionsService(db,new LedgerService());
-  await assert.rejects(review.resolve(admin,id,'VERIFIED_DISTANCE','مراجعة',key),{status:409});
-  await db.query("INSERT INTO assignment_travel_distances(assignment_id,distance_m,snapshot) VALUES($1,2500,'{}')",[assignment]);
-  const verified=await review.resolve(admin,id,'VERIFIED_DISTANCE','مسافة مثبتة',key);
+  const intent={action:'VERIFIED_DISTANCE',reason:'مسافة مثبتة',idempotencyKey:key,
+    expectedExceptionVersion:1,expectedInvoiceVersion:1};
+  await assert.rejects(review.resolve(admin,id,intent),error=>error.response?.code==='BILLING_DISTANCE_EVIDENCE_REQUIRED');
+  await db.query("UPDATE request_assignments SET departed_at=statement_timestamp() WHERE id=$1",[assignment]);
+  await db.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
+    VALUES($1,$2,'billing.travel_departure_evidence_recorded',
+      jsonb_build_object('assignmentId',$3::uuid,'distanceMeters',2500,'calculationMethod','GEODESIC_ROAD_FACTOR','roadFactor',1.3))`,
+  [request,user,assignment]);
+  const preview=await review.review(admin,id);
+  assert.equal(preview.evidence.source,'TRUSTED_DEPARTURE');
+  assert.equal(preview.evidence.distanceMeters,2500);
+  assert.equal(preview.preview.due,10);
+  const reason={...intent,expectedEvidenceDigest:preview.evidence.digest};
+  await assert.rejects(review.resolve(admin,id,{...reason,expectedInvoiceVersion:2}),
+    error=>error.response?.code==='BILLING_VERSION_CONFLICT');
+  await assert.rejects(review.resolve(admin,id,{...reason,expectedExceptionVersion:2}),
+    error=>error.response?.code==='BILLING_VERSION_CONFLICT');
+  const verified=await review.resolve(admin,id,reason);
   assert.equal(verified.replayed,false);
-  assert.equal((await review.resolve(admin,id,'VERIFIED_DISTANCE','مسافة مثبتة',key)).replayed,true);
-  await assert.rejects(review.resolve(admin,id,'WAIVE','سبب مختلف',key),{status:409});
+  assert.equal((await review.resolve(admin,id,reason)).replayed,true);
+  await assert.rejects(review.resolve(admin,id,{...reason,reason:'سبب مختلف'}),
+    error=>error.response?.code==='IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD');
+  const details=(await db.query(`SELECT i.status,i.version,r.version AS request_version,
+      be.distance_m,d.assignment_id AS original_snapshot
+    FROM invoices i JOIN care_requests r ON i.request_id=r.id
+    JOIN billing_exceptions e ON e.invoice_id=i.id JOIN billing_travel_evidence be ON be.billing_exception_id=e.id
+    LEFT JOIN assignment_travel_distances d ON d.assignment_id=e.assignment_id WHERE i.id=$1`,[invoice])).rows[0];
+  assert.deepEqual(details,{status:'PARTIALLY_PAID',version:2,request_version:2,distance_m:2500,original_snapshot:null});
+  const events=(await db.query("SELECT payload FROM outbox_events WHERE event_type='payment.invoice_adjusted' AND aggregate_id=$1",[request])).rows.map(r=>r.payload);
+  assert.equal(events.length,2);
+  assert.deepEqual(new Set(events.map(event=>event.recipientUserId)),new Set([patient,user]));
+  for (const payload of events) {
+    assert.equal(payload.requestId,request);
+    assert.equal(payload.assignmentId,assignment);
+    assert.equal(payload.invoiceId,invoice);
+    assert.equal(payload.invoiceVersion,2);
+    assert.equal(payload.requestVersion,2);
+    assert.equal(payload.paymentStatus,'PARTIAL');
+    assert.equal(payload.skipPush,true);
+    assert.equal(typeof payload.eventId,'string');
+    assert.equal('amount' in payload,false);
+  }
   const journal=(await db.query(`SELECT count(DISTINCT t.id)::int count,
     sum(e.debit_amount)::text debit,sum(e.credit_amount)::text credit,min(e.currency) currency
     FROM financial_transactions t JOIN financial_ledger_entries e ON e.transaction_id=t.id

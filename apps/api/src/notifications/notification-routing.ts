@@ -88,7 +88,7 @@ export function deepLinkForEvent(
     if (eventType === 'marketplace.proposal.accepted' || eventType === 'visit.departure_delayed' || eventType === 'request.schedule_released') {
       return ids.assignmentId ? `${prefix}/assignments/${ids.assignmentId}` : `${prefix}/home`;
     }
-    if (eventType === 'payment.tip' && ids.requestId) {
+    if ((eventType === 'payment.tip' || eventType === 'payment.invoice_adjusted') && ids.requestId) {
       return `${prefix}/requests/${ids.requestId}/bill`;
     }
     if (eventType.startsWith('safety.')) {
@@ -101,7 +101,7 @@ export function deepLinkForEvent(
     if (eventType === 'marketplace.proposal.created' || eventType === 'marketplace.proposal.withdrawn') {
       return ids.requestId ? `${prefix}/requests/${ids.requestId}/proposals` : `${prefix}/requests`;
     }
-    if (eventType === 'visit.complete' || eventType === 'payment.paid' || eventType === 'payment.partially_paid' || eventType === 'payment.partial') {
+    if (eventType === 'visit.complete' || eventType === 'payment.paid' || eventType === 'payment.partially_paid' || eventType === 'payment.partial' || eventType === 'payment.invoice_adjusted') {
       return ids.requestId ? `${prefix}/requests/${ids.requestId}/bill` : `${prefix}/requests`;
     }
     if (ids.requestId) {

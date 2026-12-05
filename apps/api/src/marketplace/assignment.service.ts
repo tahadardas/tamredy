@@ -1,3 +1,4 @@
+import { assertAssignmentReservation } from '../wallet/financial-reservations.service.js';
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { AcceptProposalDto } from './marketplace.dto.js';
@@ -52,7 +53,7 @@ export class AssignmentService {
       }
 
       const prior = (await client.query(
-        `SELECT p.id,p.nurse_id,p.proposed_arrival_at,a.id AS assignment_id,a.status AS assignment_status
+        `SELECT p.id,p.nurse_id,p.proposed_arrival_at,a.id AS assignment_id,a.status AS assignment_status,a.commission_policy_snapshot
          FROM marketplace_proposals p LEFT JOIN request_assignments a
            ON a.request_id=p.request_id AND a.nurse_id=p.nurse_id
            AND a.source_type='MARKETPLACE_PROPOSAL' AND a.source_id=p.id
@@ -65,6 +66,10 @@ export class AssignmentService {
           throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PROPOSAL'});
         }
         if (!prior.assignment_id) throw new ConflictException({code:'ASSIGNMENT_REPLAY_UNVERIFIABLE'});
+        if (prior.assignment_status==='RESERVED' || prior.assignment_status==='ACTIVE') {
+          await assertAssignmentReservation(client,{assignmentId:prior.assignment_id,requestId,nurseId:prior.nurse_id,
+            currencyCode:request.currency_code,snapshot:prior.commission_policy_snapshot});
+        }
         return {
           assigned: true as const,
           activeAssignment: prior.assignment_status==='RESERVED' || prior.assignment_status==='ACTIVE',

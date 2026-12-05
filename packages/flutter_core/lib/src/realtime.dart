@@ -49,6 +49,7 @@ const liveEvents = [
   'payment.partially_paid',
   'payment.partial',
   'payment.paid',
+  'payment.invoice_adjusted',
   'payment.tip',
   'tracking.updated',
   'chat.message',

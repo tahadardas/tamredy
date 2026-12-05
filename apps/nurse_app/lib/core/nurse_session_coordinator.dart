@@ -121,6 +121,7 @@ class NurseSessionCoordinator extends ChangeNotifier {
           guardian.refreshSession();
         }
       } else if (ev.type == 'payment.paid' ||
+          ev.type == 'payment.invoice_adjusted' ||
           ev.type == 'payment.partially_paid' ||
           ev.type == 'payment.tip') {
         finance.refresh();

@@ -24,6 +24,7 @@ class RequestsStore extends ChangeNotifier {
       'visit.complete',
       'visit.interrupted',
       'payment.paid',
+      'payment.invoice_adjusted',
       'payment.partially_paid',
       'payment.tip',
     }).listen(_onRealtimeEvent);
@@ -128,7 +129,7 @@ class RequestsStore extends ChangeNotifier {
           ev.type.startsWith('marketplace.') ||
           ev.type.startsWith('payment.')) {
         loadRequestDetail(reqId, force: true);
-        if (current == null || ev.type == 'request.created' || ev.type == 'request.cancelled') {
+        if (current == null || ev.type == 'request.created' || ev.type == 'request.cancelled' || ev.type == 'payment.invoice_adjusted') {
           refreshActiveOnly();
         }
         return;
