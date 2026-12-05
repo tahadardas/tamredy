@@ -123,6 +123,7 @@ export class RequestsService {
       const openSearch = !isOpenMode && !needsClinicalApproval && !appointment &&
         process.env.OPEN_DISPATCH_ENABLED === 'true' && policy?.openEnabled === true;
 
+      const insertStarted = performance.now();
       const r = await client.query(`INSERT INTO care_requests(
         requester_user_id, beneficiary_id, service_id, location, location_source, address_text,
         status, price_amount, currency_code, commission_bps, pricing, promo_id, promo_snapshot,
@@ -151,6 +152,7 @@ export class RequestsService {
         openSearch ? policy.maxLocationAgeSeconds ?? 120 : null, openSearch ? policy.maxLocationAccuracyMeters ?? 100 : null,
       ]);
       const request = r.rows[0];
+      perfStage('api.request_insert_statement', performance.now() - insertStarted);
       perfStage('api.request_inserted', performance.now() - received);
 
       // Snapshot every selected service in one statement, and bind the idempotency key with it.

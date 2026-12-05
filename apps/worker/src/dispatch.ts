@@ -19,9 +19,8 @@ export function dispatchInteger(name:string,fallback:number,min:number,max:numbe
   return value;
 }
 
-async function loadWaves(c: pg.PoolClient) {
-  const r=await c.query("SELECT value FROM app_settings WHERE key='dispatch'");
-  const w=r.rows[0]?.value?.waves;
+function configuredWaves(settings: unknown) {
+  const w=(settings as {waves?:unknown}|null|undefined)?.waves;
   if (Array.isArray(w) && w.length>=1 && w.length<=5 && w.every(x=>
     Number.isSafeInteger(x.radiusM) && x.radiusM>0 && Number.isSafeInteger(x.seconds) && x.seconds>0)) {
     return w.map(x=>({radius:x.radiusM as number,seconds:x.seconds as number}));
@@ -53,9 +52,12 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
 
     const request = due.rows[0];
     const { request_id: requestId } = request;
+    // Only the wave path reads the dispatch settings; an open search never needs them.
+    const settingsColumn = request.search_expires_at === null
+      ? `, (SELECT value FROM app_settings WHERE key='dispatch') AS dispatch_settings` : '';
     const job = await c.query(
       `SELECT next_wave,wave_radius_m,wave_deadline_at,wave_deadline_at<=clock_timestamp() AS ended,
-        CASE WHEN wave_started_at IS NULL THEN extract(epoch FROM clock_timestamp()-next_run_at)*1000 END AS claim_lag_ms
+        CASE WHEN wave_started_at IS NULL THEN extract(epoch FROM clock_timestamp()-next_run_at)*1000 END AS claim_lag_ms${settingsColumn}
         FROM dispatch_jobs WHERE request_id=$1 AND next_run_at<=clock_timestamp()`,
       [requestId],
     );
@@ -79,7 +81,7 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
       return true;
     }
 
-    const waveConfig=await loadWaves(c);
+    const waveConfig=configuredWaves(current.dispatch_settings);
     await c.query(`WITH expired AS (
       UPDATE request_offers SET status='EXPIRED'
       WHERE request_id=$1 AND status='OPEN' AND expires_at<=clock_timestamp() RETURNING id,nurse_id
@@ -172,22 +174,20 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     const emittedCount = candidateOffers.rows[0]?.emitted_count ?? 0;
     perfStage('worker.offer_insert', performance.now() - insertStarted);
 
-    // 3. Record diagnostic audit entry
+    // 3. Record the diagnostic audit entry and 4. schedule the next pass in one statement.
     await c.query(`
-      INSERT INTO dispatch_diagnostics(
-        request_id, wave_no, radius_m, candidates_found, offers_created, exclusion_reasons, excluded_nurses
-      ) VALUES($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
-    `, [requestId, wave, activeWave.wave_radius_m, eligible.length, emittedCount, JSON.stringify(diag.reasons), JSON.stringify(diag.excludedNurses)]);
-
-    console.log(`[Dispatch] Request ${requestId} Wave ${wave}/${waveConfig.length} (r: ${activeWave.wave_radius_m}m): ${emittedCount} offers created, ${previouslyOffered} already offered. Excluded reasons: ${JSON.stringify(diag.reasons)}`);
-
-    // 4. Advance dispatch job schedule for next wave
-    await c.query(`
+      WITH audit AS (
+        INSERT INTO dispatch_diagnostics(
+          request_id, wave_no, radius_m, candidates_found, offers_created, exclusion_reasons, excluded_nurses
+        ) VALUES($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
+      )
       UPDATE dispatch_jobs
-      SET next_run_at=least(wave_deadline_at,clock_timestamp()+$2::integer*interval '1 second'),
+      SET next_run_at=least(wave_deadline_at,clock_timestamp()+$8::integer*interval '1 second'),
         updated_at=statement_timestamp()
       WHERE request_id=$1
-    `,[requestId,reconcileSeconds]);
+    `, [requestId, wave, activeWave.wave_radius_m, eligible.length, emittedCount, JSON.stringify(diag.reasons), JSON.stringify(diag.excludedNurses), reconcileSeconds]);
+
+    console.log(`[Dispatch] Request ${requestId} Wave ${wave}/${waveConfig.length} (r: ${activeWave.wave_radius_m}m): ${emittedCount} offers created, ${previouslyOffered} already offered. Excluded reasons: ${JSON.stringify(diag.reasons)}`);
 
     await c.query('COMMIT');
     if (emittedCount) {

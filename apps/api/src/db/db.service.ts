@@ -40,6 +40,7 @@ export class DbService implements OnModuleDestroy {
       maxLifetimeSeconds:setting('DATABASE_CONNECTION_MAX_LIFETIME_SECONDS',1_800,1,2_147_483),
     });
     this.metrics?.attachDatabasePool(()=>this.poolStats());
+    this.pool.on('connect',()=>perfStage('api.db_connection_opened',0));
     this.pool.on('error', error=>{
       this.metrics?.increment('database_connection_errors_total');
       const code='code' in error && typeof error.code==='string' && /^[A-Z0-9_]{1,40}$/.test(error.code)

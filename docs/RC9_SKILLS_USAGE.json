@@ -1,0 +1,97 @@
+[
+  {
+    "skill": "supabase-postgres-best-practices",
+    "repository": "supabase/agent-skills",
+    "sourceCommit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "applied": true,
+    "appliedFixIds": [
+      "RC9-001",
+      "RC9-002",
+      "RC9-004",
+      "RC9-006",
+      "RC9-007",
+      "RC9-003"
+    ],
+    "appliedRules": [
+      "data-batch-inserts",
+      "data-n-plus-one",
+      "lock-short-transactions",
+      "lock-skip-locked",
+      "monitor-explain-analyze"
+    ],
+    "changedFiles": [
+      "apps/api/src/requests/requests.service.ts",
+      "apps/api/src/pricing/fees.service.ts",
+      "apps/api/src/pricing/pricing-composition.service.ts",
+      "apps/api/src/scheduling/scheduling.ts",
+      "apps/api/src/auth/request-identity.service.ts",
+      "apps/api/src/realtime/live.gateway.ts",
+      "apps/worker/src/dispatch-candidates.ts",
+      "apps/worker/src/dispatch.ts",
+      "apps/worker/src/outbox.ts",
+      "packages/backend-policy/wake-signal.mjs"
+    ],
+    "verificationEvidence": "Local run on 2026-12-05: API 249/249, concurrency 2/2, worker 18/18, release checks 9/9; CI runs of production-release-gate.yml on this branch"
+  },
+  {
+    "skill": "sharp-edges",
+    "repository": "trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "applied": true,
+    "appliedFixIds": [
+      "RC9-006",
+      "RC9-007",
+      "RC9-008"
+    ],
+    "appliedRules": [
+      "Configuration Cliffs: batch sizes are bounded and rejected when invalid",
+      "Silent Failures: a short coalesced batch rejects every waiter; worker failures are emitted as structured events"
+    ],
+    "changedFiles": [
+      "apps/worker/src/outbox.ts",
+      "apps/worker/src/diagnostics.ts",
+      "apps/api/src/realtime/coalesce.ts"
+    ],
+    "verificationEvidence": "apps/worker/tests/rc9-reliability.test.mjs; apps/api/tests/rc9-realtime-batching.test.mjs"
+  },
+  {
+    "skill": "verification-before-completion",
+    "repository": "obra/superpowers",
+    "sourceCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "applied": true,
+    "appliedFixIds": [
+      "RC9-009",
+      "RC9-010"
+    ],
+    "appliedRules": [
+      "No completion claim without fresh verification output",
+      "Skipped or blocked checks are not counted as success"
+    ],
+    "changedFiles": [
+      ".github/workflows/production-release-gate.yml",
+      "scripts/record-rc7-acceptance.py",
+      "apps/api/scripts/rc7-mixed-load.mjs"
+    ],
+    "verificationEvidence": "Local run on 2026-12-05: API 249/249, concurrency 2/2, worker 18/18, release checks 9/9; CI runs of production-release-gate.yml on this branch"
+  },
+  {
+    "skill": "property-based-testing",
+    "repository": "trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "applied": false,
+    "appliedFixIds": [],
+    "appliedRules": [],
+    "changedFiles": [],
+    "verificationEvidence": "Read only. No property-based test or library was added in RC9."
+  },
+  {
+    "skill": "post-patch-validation",
+    "repository": "trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "applied": false,
+    "appliedFixIds": [],
+    "appliedRules": [],
+    "changedFiles": [],
+    "verificationEvidence": "Read only. Its runner scripts were not executed."
+  }
+]
