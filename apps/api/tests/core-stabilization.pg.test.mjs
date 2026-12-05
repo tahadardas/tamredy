@@ -100,7 +100,7 @@ test('PostgreSQL preserves assignment, lifecycle, billing and recovery invariant
   await q(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,status,clinical_notes,assignment_id)
     VALUES($1,$2,$3,'SUBMITTED','تمت الخدمة',$4)`,[request.id,beneficiary.id,winner.user,assignment]);
   await new RequestItemsService(db).recordOutcome(winner.user,request.id,items[0].id,
-    {status:'COMPLETED',performedQuantity:2,actualMinutes:1,note:'تم التنفيذ'});
+    {status:'COMPLETED',performedQuantity:2,actualMinutes:1,note:'تم التنفيذ',assignmentId:assignment,operationId:randomUUID()});
   await dispatch.transition(winner.user,assignment,'complete');
   assert.equal((await dispatch.transition(winner.user,assignment,'complete')).replayed,true);
   const collect=(amount,key)=>db.transaction(c=>billing.collectCash(c,winner.user,request.id,amount,key));

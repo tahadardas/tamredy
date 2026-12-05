@@ -5,10 +5,12 @@ import { LiveLocationUpdateDto } from '../live-location/location-update.dto.js';
 import { NursesService } from './nurses.service.js';
 import { DispatchService } from '../dispatch/dispatch.service.js';
 import { validatedPage } from '../common/page-query.js';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { RequestItemsService } from '../requests/request-items.service.js';
 
 class ItemOutcomeDto {
+  @IsUUID() assignmentId!: string;
+  @IsUUID() operationId!: string;
   @IsIn(['COMPLETED','SKIPPED','CANCELLED']) status!: 'COMPLETED'|'SKIPPED'|'CANCELLED';
   @IsOptional() @IsInt() @Min(1) @Max(20) performedQuantity?: number;
   @IsOptional() @IsInt() @Min(1) @Max(1440) actualMinutes?: number;
@@ -42,6 +44,6 @@ export class NursesController {
   @Post('assignments/:id/start') start(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'start',{deviceSessionId:r.user!.deviceSessionId});}
   @Post('assignments/:id/complete') complete(@Request() r:AuthRequest,@Param('id') id:string){requireRole(r.user!,'NURSE');return this.dispatch.transition(r.user!.id,id,'complete');}
   @Post('requests/:requestId/items/:itemId/outcome') itemOutcome(
-    @Request() r:AuthRequest,@Param('requestId') requestId:string,@Param('itemId') itemId:string,@Body() dto:ItemOutcomeDto,
+    @Request() r:AuthRequest,@Param('requestId',ParseUUIDPipe) requestId:string,@Param('itemId',ParseUUIDPipe) itemId:string,@Body() dto:ItemOutcomeDto,
   ){requireRole(r.user!,'NURSE');return this.requestItems.recordOutcome(r.user!.id,requestId,itemId,dto);}
 }

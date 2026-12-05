@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RequestRecordController } from '../dist/admin/request-record.controller.js';
@@ -113,7 +114,7 @@ test('only an admin may close a stalled visit with no delivered service, billing
   assert.throws(() => controller.completeDocumentedVisit({user:{id:patient,role:'PATIENT'}},documented,completion));
   const health=new HealthRecordsService(db);
   await assert.rejects(health.getVisitNote(nurseUser,documented),{response:{code:'CLINICAL_NOTE_NOT_FOUND'}});
-  const note=await health.saveVisitNote(nurseUser,documented,{clinicalNotes:'توثيق الزيارة الحالية'});
+  const note=await health.saveVisitNote(nurseUser,documented,{clinicalNotes:'توثيق الزيارة الحالية',assignmentId:documentedAssignment,expectedVersion:0,operationId:randomUUID()});
   assert.equal(note.assignment_id,documentedAssignment);
   assert.equal((await health.getVisitNote(nurseUser,documented)).id,note.id);
   assert.equal((await one('SELECT count(*)::int AS count FROM clinical_visit_notes WHERE request_id=$1',[documented])).count,2);

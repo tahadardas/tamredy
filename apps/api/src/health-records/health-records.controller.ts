@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuthGuard, AuthRequest, requireRole } from '../auth/auth.guard.js';
 import { HealthRecordsService, ObservationInputDto, UpdateBeneficiaryProfileDto, VisitNoteInputDto } from './health-records.service.js';
@@ -12,7 +12,7 @@ class SingleObservationDto implements ObservationInputDto {
   numericValue!: number;
 
   @IsOptional()
-  @IsString()
+  @IsISO8601({strict:true,strictSeparator:true})
   measuredAt?: string;
 
   @IsOptional()
@@ -38,13 +38,39 @@ class RecordObservationsDto {
   @IsOptional()
   @IsUUID()
   requestId?: string;
+
+  @IsOptional() @IsUUID()
+  assignmentId?: string;
+
+  @IsOptional() @IsUUID()
+  operationId?: string;
+}
+
+class NoteServiceDto {
+  @IsUUID() serviceId!: string;
+  @IsOptional() @IsString() @MaxLength(200) titleAr?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(20) quantity?: number;
+  @IsIn(['COMPLETED','SKIPPED','CANCELLED']) status!: 'COMPLETED'|'SKIPPED'|'CANCELLED';
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
+  @IsOptional() @IsString() @MaxLength(500) skipReason?: string;
+}
+
+class NoteMaterialDto {
+  @IsString() @MaxLength(200) name!: string;
+  @IsNumber() @Min(0.01) @Max(10000) quantity!: number;
 }
 
 class SaveVisitNoteDto implements VisitNoteInputDto {
+  @IsUUID() assignmentId!: string;
+  @IsUUID() operationId!: string;
+  @IsInt() @Min(0) @Max(2147483647) expectedVersion!: number;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
-  servicesPerformed?: Array<{ serviceId: string; titleAr: string; status: 'COMPLETED' | 'SKIPPED'; skipReason?: string }>;
+  @ValidateNested({each:true})
+  @Type(()=>NoteServiceDto)
+  servicesPerformed?: NoteServiceDto[];
 
   @IsString()
   @MaxLength(4000)
@@ -52,7 +78,10 @@ class SaveVisitNoteDto implements VisitNoteInputDto {
 
   @IsOptional()
   @IsArray()
-  materialsUsed?: Array<{ name: string; quantity: number }>;
+  @ArrayMaxSize(20)
+  @ValidateNested({each:true})
+  @Type(()=>NoteMaterialDto)
+  materialsUsed?: NoteMaterialDto[];
 
   @IsOptional()
   @IsString()
@@ -126,7 +155,7 @@ export class HealthRecordsController {
     @Param('id') beneficiaryId: string,
     @Body() body: RecordObservationsDto,
   ) {
-    return this.health.recordObservations(r.user!.id, beneficiaryId, body.requestId, body.observations);
+    return this.health.recordObservations(r.user!.id, beneficiaryId, body.requestId, body.observations, body.assignmentId, body.operationId);
   }
 
   @Get('visits/:requestId/form-config')
@@ -152,9 +181,10 @@ export class HealthRecordsController {
   @Get('visits/:requestId/clinical-notes')
   async getVisitNotes(
     @Request() r: AuthRequest,
-    @Param('requestId') requestId: string,
+    @Param('requestId',ParseUUIDPipe) requestId: string,
+    @Query('assignmentId',new ParseUUIDPipe({optional:true})) assignmentId?: string,
   ) {
-    return this.health.getVisitNote(r.user!.id, requestId);
+    return this.health.getVisitNote(r.user!.id, requestId, assignmentId);
   }
 
   @Post('health-records/observations')
@@ -163,7 +193,7 @@ export class HealthRecordsController {
     @Request() r: AuthRequest,
     @Body() body: CompatibilityObservationsDto,
   ) {
-    return this.health.recordObservations(r.user!.id, body.beneficiaryId, body.requestId, body.observations);
+    return this.health.recordObservations(r.user!.id, body.beneficiaryId, body.requestId, body.observations, body.assignmentId, body.operationId);
   }
 
   @Post('health-records/notes')

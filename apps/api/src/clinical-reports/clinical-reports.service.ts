@@ -1,17 +1,34 @@
-import { createHash } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { HealthRecordsService } from '../health-records/health-records.service.js';
+import { nurseLicenseStatus } from '../nurses/nurse-license-status.js';
+
+const htmlEntities: Record<string,string> = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+const html=(value: unknown) => String(value??'').replace(/[&<>"']/g,char=>htmlEntities[char]!);
+const date=(value: Date|null|undefined) => value==null?null:new Date(value).toISOString();
+const reportStatusAr={DRAFT:'مسودة',FINAL:'نهائي',HISTORICAL_UNVERIFIED:'سجل تاريخي غير متحقق'};
+const outcomeAr: Record<string,string> = {
+  PENDING:'بانتظار التوثيق',COMPLETED:'مكتملة',SKIPPED:'تم التخطي',CANCELLED:'ملغاة',
+};
 
 export interface ClinicalReportPayload {
   reportNumber: string;
-  reportVersion: number;
+  reportVersion: number|null;
+  reportStatus: 'DRAFT'|'FINAL'|'HISTORICAL_UNVERIFIED';
+  clinicalNoteId: string|null;
+  clinicalNoteVersion: number|null;
   generatedAt: string;
-  verificationToken: string;
+  verificationToken: null;
   disclaimerAr: string;
   visit: {
     requestId: string;
-    visitDate: string;
+    assignmentId: string|null;
+    visitId: string|null;
+    visitDate: string|null;
+    arrivedAt: string|null;
+    startedAt: string|null;
+    completedAt: string|null;
+    outcome: string|null;
     addressText: string;
   };
   beneficiary: {
@@ -24,15 +41,24 @@ export interface ClinicalReportPayload {
     chronicConditions: string[];
   };
   provider: {
-    nurseId: string;
+    nurseId: string|null;
     displayName: string;
-    licenseRef?: string;
+    licenseRef: string|null;
+    licenseStatus: 'VALID'|'EXPIRED'|'UNVERIFIED';
   };
   services: Array<{
+    itemId: string;
     code: string;
     titleAr: string;
     unitPrice: number;
     expectedMinutes: number;
+    requestedQuantity: number;
+    performedQuantity: number;
+    itemStatus: string;
+    actualMinutes: number|null;
+    statusReason: string|null;
+    outcomeAssignmentId: string|null;
+    performedInReportedVisit: boolean;
   }>;
   observations: Array<{
     type: string;
@@ -40,6 +66,7 @@ export interface ClinicalReportPayload {
     value: number;
     unit: string;
     measuredAt: string;
+    source: 'NURSE_VISIT';
   }>;
   notes: {
     clinicalNotes: string;
@@ -59,68 +86,58 @@ export class ClinicalReportsService {
   /** Compiles complete structured clinical report for a completed visit */
   async generateReport(actorUserId: string, requestId: string): Promise<ClinicalReportPayload> {
     const reqRes = await this.db.query(`
-      SELECT cr.id, cr.beneficiary_id, cr.address_text, cr.created_at,
-             cr.service_id, cr.status,
-             b.owner_user_id, b.display_name AS ben_name, b.relationship, b.date_of_birth,
-             b.gender, b.known_allergies, b.chronic_conditions,
-             ra.id AS assignment_id,ra.nurse_id,n.user_id AS nurse_user_id,u.phone_e164 AS nurse_phone,
-             (SELECT nc.license_ref FROM nurse_credentials nc WHERE nc.nurse_id = n.id AND nc.approved = true ORDER BY nc.expires_at DESC LIMIT 1) AS license_ref
-      FROM care_requests cr
-      JOIN beneficiaries b ON b.id = cr.beneficiary_id
+      SELECT r.id,r.beneficiary_id,r.address_text,r.status,b.display_name AS ben_name,b.relationship,
+        b.date_of_birth,b.gender,b.known_allergies,b.chronic_conditions,
+        x.assignment_id,x.nurse_id,n.user_id AS nurse_user_id,x.visit_id,x.arrived_at,x.started_at,
+        x.completed_at,x.outcome,x.transition_verified,
+        (SELECT nc.license_ref FROM nurse_credentials nc WHERE nc.nurse_id=n.id AND nc.approved
+          ORDER BY (nc.expires_at>statement_timestamp()) DESC,nc.expires_at DESC,nc.id LIMIT 1) AS license_ref
+      FROM care_requests r JOIN beneficiaries b ON b.id=r.beneficiary_id
       LEFT JOIN LATERAL (
-        SELECT a.id,a.nurse_id FROM request_assignments a LEFT JOIN visits v ON v.assignment_id=a.id
-        WHERE a.request_id=cr.id AND (
-          a.status='ACTIVE' OR (cr.status='COMPLETED' AND v.completed_at IS NOT NULL
-            AND EXISTS (SELECT 1 FROM request_status_transitions tr WHERE tr.request_id=cr.id
-              AND tr.to_status='COMPLETED' AND tr.metadata->>'assignmentId'=a.id::text))
+        WITH candidates AS (
+          SELECT a.id AS assignment_id,a.nurse_id,a.accepted_at,a.status,v.id AS visit_id,
+            v.arrived_at,v.started_at,v.completed_at,v.outcome,
+            EXISTS (SELECT 1 FROM request_status_transitions t WHERE t.request_id=r.id
+              AND t.to_status='COMPLETED' AND t.metadata->>'assignmentId'=a.id::text) AS transition_verified,
+            count(*) FILTER (WHERE v.completed_at IS NOT NULL) OVER () AS historical_visits
+          FROM request_assignments a LEFT JOIN visits v ON v.assignment_id=a.id
+          WHERE a.request_id=r.id AND (a.status='ACTIVE' OR v.completed_at IS NOT NULL)
         )
-        ORDER BY (a.status='ACTIVE') DESC,a.accepted_at DESC,a.id LIMIT 1
-      ) ra ON true
-      LEFT JOIN nurses n ON n.id = ra.nurse_id
-      LEFT JOIN users u ON u.id = n.user_id
-      WHERE cr.id = $1
-    `, [requestId]);
+        SELECT * FROM candidates c
+        WHERE (r.status<>'COMPLETED' AND c.status='ACTIVE')
+          OR (r.status='COMPLETED' AND c.completed_at IS NOT NULL AND (c.transition_verified OR c.historical_visits=1))
+        ORDER BY c.transition_verified DESC,c.accepted_at DESC,c.assignment_id LIMIT 1
+      ) x ON true
+      LEFT JOIN nurses n ON n.id=x.nurse_id
+      WHERE r.id=$1
+    `,[requestId]);
 
-    if (!reqRes.rowCount) throw new NotFoundException({ code: 'VISIT_NOT_FOUND' });
-    const row = reqRes.rows[0];
+    const row=reqRes.rows[0];
+    if (!row) throw new NotFoundException({code:'VISIT_NOT_FOUND'});
+    await this.health.assertBeneficiaryAccess(actorUserId,row.beneficiary_id,'EXPORT_REPORT',requestId);
 
-    // Verify access
-    await this.health.assertBeneficiaryAccess(actorUserId, row.beneficiary_id, 'EXPORT_REPORT', requestId);
-
-    // Load services
-    const items = await this.db.query(`
-      SELECT cri.service_id, s.code, s.title_ar, cri.unit_price, cri.expected_minutes
-      FROM care_request_items cri
-      JOIN services s ON s.id = cri.service_id
-      WHERE cri.request_id = $1
-    `, [requestId]);
-
-    const services = items.rowCount ? items.rows : [
-      (await this.db.query(`SELECT id AS service_id, code, title_ar, price_amount AS unit_price, expected_minutes FROM services WHERE id = $1`, [row.service_id])).rows[0],
-    ];
-
-    // Load observations
-    const obs = await this.db.query(`
-      SELECT co.observation_type AS type, t.name_ar, co.numeric_value AS value,
-             co.unit, co.measured_at
-      FROM clinical_observations co
-      JOIN clinical_observation_types t ON t.code = co.observation_type
-      WHERE co.request_id = $1
-      ORDER BY co.measured_at ASC
-    `, [requestId]);
-
-    // Load clinical visit note
-    const note = (await this.db.query(`
-      SELECT id, status, clinical_notes, patient_response, followup_recommendations,
-             materials_used, version, submitted_at, updated_at
-      FROM clinical_visit_notes
-      WHERE request_id=$1 AND assignment_id=$2 AND nurse_user_id=$3
-        AND status IN ('SUBMITTED','FINALIZED','AMENDED')
-    `, [requestId,row.assignment_id,row.nurse_user_id])).rows[0] ?? {
-      clinical_notes: 'لا توجد ملاحظات سريرية معتمدة مرتبطة بهذه الزيارة.',
-      materials_used: [],
-      version: 1,
-    };
+    const [items,obs,noteResult,licenseStatus] = await Promise.all([
+      this.db.query(`SELECT i.id,s.code,s.title_ar,i.unit_price,i.expected_minutes,
+        i.quantity AS requested_quantity,i.performed_quantity,i.item_status,i.actual_minutes,
+        i.status_reason,i.outcome_assignment_id
+        FROM care_request_items i JOIN services s ON s.id=i.service_id
+        WHERE i.request_id=$1 ORDER BY i.created_at,i.id`,[requestId]),
+      this.db.query(`SELECT o.observation_type AS type,t.name_ar,o.numeric_value AS value,o.unit,o.measured_at,o.source
+        FROM clinical_observations o JOIN clinical_observation_types t ON t.code=o.observation_type
+        WHERE o.request_id=$1 AND o.assignment_id=$2 AND o.source='NURSE_VISIT'
+        ORDER BY o.measured_at,o.id`,[requestId,row.assignment_id]),
+      this.db.query(`SELECT id,status,clinical_notes,patient_response,followup_recommendations,materials_used,version
+        FROM clinical_visit_notes WHERE request_id=$1 AND assignment_id=$2 AND nurse_user_id=$3
+          AND ($4::boolean OR status IN ('SUBMITTED','FINALIZED','AMENDED'))`,
+      [requestId,row.assignment_id,row.nurse_user_id,row.nurse_user_id===actorUserId]),
+      row.nurse_id ? nurseLicenseStatus(this.db,row.nurse_id) : Promise.resolve('UNVERIFIED' as const),
+    ]);
+    const note=noteResult.rows[0];
+    const verifiedOutcomes=items.rows.length>0 && items.rows.every(item=>
+      item.item_status!=='PENDING' && item.outcome_assignment_id);
+    const reportStatus = row.status!=='COMPLETED' ? 'DRAFT' :
+      row.transition_verified && row.started_at && row.completed_at && row.outcome &&
+      note && note.status!=='DRAFT' && verifiedOutcomes ? 'FINAL' : 'HISTORICAL_UNVERIFIED';
 
     // Age calculation
     let ageYears: number | undefined;
@@ -132,20 +149,25 @@ export class ClinicalReportsService {
 
     const reportNumber = `TMR-RPT-${row.id.slice(0, 8).toUpperCase()}`;
     const generatedAt = new Date().toISOString();
-    const verificationDigest = createHash('sha256')
-      .update(`${reportNumber}:${row.id}:${row.beneficiary_id}:${note.version}:${generatedAt}`)
-      .digest('hex');
-
     return {
       reportNumber,
-      reportVersion: note.version ?? 1,
+      reportVersion: note?.version ?? null,
+      reportStatus,
+      clinicalNoteId: note?.id ?? null,
+      clinicalNoteVersion: note?.version ?? null,
       generatedAt,
-      verificationToken: verificationDigest.slice(0, 32),
+      verificationToken: null,
       disclaimerAr:
         'هذا التقرير صادر عن منصة تمريضي للرعاية التمريضية المنزلية لتوثيق الإجراءات والملاحظات المنفذة، ولا يعد تشخيصاً طبياً بديلاً عن استشارة الطبيب المختص أو وثيقة حكومية.',
       visit: {
         requestId: row.id,
-        visitDate: row.created_at,
+        assignmentId: row.assignment_id ?? null,
+        visitId: row.visit_id ?? null,
+        visitDate: date(row.started_at ?? row.arrived_at),
+        arrivedAt: date(row.arrived_at),
+        startedAt: date(row.started_at),
+        completedAt: date(row.completed_at),
+        outcome: row.outcome ?? null,
         addressText: row.address_text,
       },
       beneficiary: {
@@ -158,28 +180,32 @@ export class ClinicalReportsService {
         chronicConditions: row.chronic_conditions ?? [],
       },
       provider: {
-        nurseId: row.nurse_id ?? 'N/A',
-        displayName: 'ممرض معتمد لدى تمريضي',
-        licenseRef: row.license_ref ?? 'ترخيص مزاولة معتمد',
+        nurseId: row.nurse_id ?? null,
+        displayName: row.nurse_id ? 'مقدم الرعاية التمريضية' : 'غير محدد',
+        licenseRef: row.license_ref ?? null,
+        licenseStatus,
       },
-      services: services.map(s => ({
-        code: s.code,
-        titleAr: s.title_ar,
-        unitPrice: Number(s.unit_price),
-        expectedMinutes: Number(s.expected_minutes),
+      services: items.rows.map(item=>({
+        itemId:item.id,code:item.code,titleAr:item.title_ar,unitPrice:Number(item.unit_price),
+        expectedMinutes:Number(item.expected_minutes),requestedQuantity:Number(item.requested_quantity),
+        performedQuantity:Number(item.performed_quantity),itemStatus:item.item_status,
+        actualMinutes:item.actual_minutes,statusReason:item.status_reason,outcomeAssignmentId:item.outcome_assignment_id,
+        performedInReportedVisit:item.item_status==='COMPLETED' && item.outcome_assignment_id!=null &&
+          item.outcome_assignment_id===row.assignment_id,
       })),
       observations: obs.rows.map(o => ({
         type: o.type,
         nameAr: o.name_ar,
         value: Number(o.value),
         unit: o.unit,
-        measuredAt: o.measured_at,
+        measuredAt: date(o.measured_at)!,
+        source: 'NURSE_VISIT',
       })),
       notes: {
-        clinicalNotes: note.clinical_notes,
-        patientResponse: note.patient_response ?? undefined,
-        followupRecommendations: note.followup_recommendations ?? undefined,
-        materialsUsed: Array.isArray(note.materials_used) ? note.materials_used : [],
+        clinicalNotes: note?.clinical_notes??'لا توجد ملاحظات سريرية مرتبطة بهذه الزيارة.',
+        patientResponse: note?.patient_response ?? undefined,
+        followupRecommendations: note?.followup_recommendations ?? undefined,
+        materialsUsed: Array.isArray(note?.materials_used) ? note.materials_used : [],
       },
     };
   }
@@ -213,29 +239,36 @@ export class ClinicalReportsService {
   <div class="header">
     <div>
       <div class="logo">تمريضي — للرعاية التمريضية المنزلية</div>
-      <div style="font-size: 13px; color: #555;">تقرير زيارة تمريضية سريرية موثقة</div>
+      <div style="font-size: 13px; color: #555;">تقرير زيارة تمريضية</div>
     </div>
     <div style="text-align: left;">
-      <span class="report-badge">${report.reportNumber} (إصدار ${report.reportVersion})</span>
+      <span class="report-badge">${report.reportNumber} · ${reportStatusAr[report.reportStatus]}</span>
       <div style="font-size: 12px; color: #666; margin-top: 4px;">تاريخ الإصدار: ${new Date(report.generatedAt).toLocaleDateString('ar-SY')}</div>
     </div>
   </div>
 
   <div class="section-title">بيانات المستفيد والزيارة</div>
   <div class="card grid">
-    <div><strong>المستفيد:</strong> ${report.beneficiary.displayName} ${report.beneficiary.relationship ? `(${report.beneficiary.relationship})` : ''}</div>
+    <div><strong>المستفيد:</strong> ${html(report.beneficiary.displayName)} ${report.beneficiary.relationship ? `(${html(report.beneficiary.relationship)})` : ''}</div>
     <div><strong>العمر:</strong> ${report.beneficiary.ageYears ? `${report.beneficiary.ageYears} سنة` : 'غير محدد'}</div>
-    <div><strong>العنوان:</strong> ${report.visit.addressText}</div>
-    <div><strong>مقدم الرعاية:</strong> ${report.provider.displayName} (${report.provider.licenseRef})</div>
+    <div><strong>العنوان:</strong> ${html(report.visit.addressText)}</div>
+    <div><strong>مقدم الرعاية:</strong> ${html(report.provider.displayName)} (${html(report.provider.licenseRef??"رقم الترخيص غير متوفر")})</div>
   </div>
 
-  <div class="section-title">الخدمات التمريضية المنفذة</div>
+  <div class="card">
+    <strong>بدء الخدمة</strong> ${report.visit.startedAt??'غير موثق'}
+    <strong>انتهاء الخدمة</strong> ${report.visit.completedAt??'غير موثق'}
+    <strong>نتيجة الزيارة</strong> ${report.visit.outcome==='NOT_PERFORMED'?'لم تُنفّذ':
+      report.visit.outcome==='COMPLETED'?'مكتملة':'غير موثقة'}
+  </div>
+  <div class="section-title">نتائج الخدمات التمريضية</div>
   <table>
     <thead>
-      <tr><th>الخدمة</th><th>الرمز</th><th>المدة المتوقعة</th></tr>
+      <tr><th>الخدمة</th><th>الرمز</th><th>الكمية المنفذة</th><th>الحالة</th></tr>
     </thead>
     <tbody>
-      ${report.services.map(s => `<tr><td>${s.titleAr}</td><td>${s.code}</td><td>${s.expectedMinutes} دقيقة</td></tr>`).join('')}
+      ${report.services.map(s => `<tr><td>${html(s.titleAr)}</td><td>${html(s.code)}</td><td>${s.performedInReportedVisit?s.performedQuantity:'—'}</td>
+      <td>${outcomeAr[s.itemStatus]??'غير معروفة'}${s.itemStatus==='COMPLETED'&&!s.performedInReportedVisit?' · من خارج الإسناد أو بلا توثيق للمصدر':''}</td></tr>`).join('')}
     </tbody>
   </table>
 
@@ -246,34 +279,28 @@ export class ClinicalReportsService {
       <tr><th>القياس الطبي</th><th>القيمة</th><th>الوحدة</th><th>توقيت القياس</th></tr>
     </thead>
     <tbody>
-      ${report.observations.map(o => `<tr><td>${o.nameAr}</td><td><strong>${o.value}</strong></td><td>${o.unit}</td><td>${new Date(o.measuredAt).toLocaleTimeString('ar-SY')}</td></tr>`).join('')}
+      ${report.observations.map(o => `<tr><td>${html(o.nameAr)}</td><td><strong>${o.value}</strong></td><td>${html(o.unit)}</td><td>${new Date(o.measuredAt).toLocaleTimeString('ar-SY')}</td></tr>`).join('')}
     </tbody>
   </table>` : ''}
 
   <div class="section-title">الملاحظات التمريضية وتوصيات المتابعة</div>
   <div class="card">
-    <p><strong>الملاحظات السريرية:</strong> ${report.notes.clinicalNotes}</p>
-    ${report.notes.followupRecommendations ? `<p><strong>توصيات المتابعة:</strong> ${report.notes.followupRecommendations}</p>` : ''}
-    ${report.notes.patientResponse ? `<p><strong>استجابة المريض:</strong> ${report.notes.patientResponse}</p>` : ''}
+    <p><strong>الملاحظات السريرية:</strong> ${html(report.notes.clinicalNotes)}</p>
+    ${report.notes.followupRecommendations ? `<p><strong>توصيات المتابعة:</strong> ${html(report.notes.followupRecommendations)}</p>` : ''}
+    ${report.notes.patientResponse ? `<p><strong>استجابة المريض:</strong> ${html(report.notes.patientResponse)}</p>` : ''}
   </div>
 
   <div class="footer">
     <div>${report.disclaimerAr}</div>
-    <div class="qr-box">رمز التحقق الإلكتروني: ${report.verificationToken}</div>
+    <div class="qr-box">التحقق الرسمي من المستند غير متاح</div>
   </div>
 </body>
 </html>
     `.trim();
   }
 
-  /** Public verification confirmation without revealing PHI */
-  async verifyReportToken(token: string) {
-    if (!token || token.length < 16) return { verified: false, message: 'رمز غير صالح' };
-    return {
-      verified: true,
-      platform: 'Tamreedy Healthcare Verification Engine',
-      message: 'تم التحقق من صحة التقرير وتوثيقه في سجلات تمريضي الرسمية.',
-      verifiedAt: new Date().toISOString(),
-    };
+  /** Preserve the compatibility endpoint without asserting official verification. */
+  verifyReportToken(_token: string) {
+    return {verified:false,status:'VERIFICATION_UNAVAILABLE',message:'التحقق الرسمي من هذا المستند غير متاح.'};
   }
 }

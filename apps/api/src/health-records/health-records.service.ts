@@ -1,16 +1,25 @@
 import { Injectable, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
+import { isISO8601 } from 'class-validator';
+import { conflict } from '../common/errors.js';
+import { ClinicalExecutionAuthorizationService, type ClinicalExecutionContext } from './clinical-execution-authorization.service.js';
+import { clinicalExecutionOperation } from './clinical-execution-operation.js';
 
 export interface ObservationInputDto {
   observationType: string;
   numericValue: number;
   measuredAt?: string;
   notes?: string;
+  textValue?: string;
+  unit?: string;
   source?: 'NURSE_VISIT' | 'PATIENT_SELF_REPORT' | 'CLINICAL_VERIFIED';
 }
 
 export interface VisitNoteInputDto {
-  servicesPerformed?: Array<{ serviceId: string; titleAr: string; status: 'COMPLETED' | 'SKIPPED'; skipReason?: string }>;
+  assignmentId: string;
+  operationId: string;
+  expectedVersion: number;
+  servicesPerformed?: Array<{ serviceId: string; titleAr?: string; quantity?: number; status: 'COMPLETED' | 'SKIPPED' | 'CANCELLED'; reason?: string; skipReason?: string }>;
   clinicalNotes: string;
   materialsUsed?: Array<{ name: string; quantity: number }>;
   patientResponse?: string;
@@ -32,7 +41,10 @@ export interface UpdateBeneficiaryProfileDto {
 
 @Injectable()
 export class HealthRecordsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly clinicalAuthorization: ClinicalExecutionAuthorizationService = new ClinicalExecutionAuthorizationService(),
+  ) {}
 
   /** Asserts actor is allowed to access beneficiary health record and logs audit */
   async assertBeneficiaryAccess(
@@ -157,80 +169,92 @@ export class HealthRecordsService {
     return res.rows[0];
   }
 
-  /** Records clinical measurements/observations */
+  /** Records measurements using the authenticated actor's source and exact execution context. */
   async recordObservations(
     actorUserId: string,
     beneficiaryId: string | undefined,
     requestId: string | undefined,
     observations: ObservationInputDto[],
+    assignmentId?: string,
+    operationId?: string,
   ) {
-    if (!beneficiaryId && requestId) {
-      beneficiaryId = (await this.db.query('SELECT beneficiary_id FROM care_requests WHERE id=$1', [requestId])).rows[0]?.beneficiary_id;
-    }
-    if (!beneficiaryId) throw new BadRequestException({ code: 'BENEFICIARY_REQUIRED' });
-    const access = await this.assertBeneficiaryAccess(actorUserId, beneficiaryId, 'RECORD_OBSERVATIONS', requestId);
-    if (access.isClinicalReviewer) throw new ForbiddenException({ code: 'CLINICAL_REVIEW_READ_ONLY' });
-
-    if (!Array.isArray(observations) || observations.length === 0) {
-      throw new BadRequestException({ code: 'EMPTY_OBSERVATIONS' });
-    }
-
-    const typeCodes = [...new Set(observations.map(o => o.observationType))];
-    const typesRes = await this.db.query(
-      `SELECT code, unit, min_value, max_value FROM clinical_observation_types WHERE code = ANY($1::text[])`,
-      [typeCodes],
-    );
-    const typeMap = new Map(typesRes.rows.map(r => [r.code, r]));
-
-    // Strict clinical validation
-    for (const obs of observations) {
-      const typeDef = typeMap.get(obs.observationType);
-      if (!typeDef) {
-        throw new BadRequestException({ code: 'INVALID_OBSERVATION_TYPE', detail: obs.observationType });
-      }
-      const val = Number(obs.numericValue);
-      const min = Number(typeDef.min_value);
-      const max = Number(typeDef.max_value);
-      if (isNaN(val) || val < min || val > max) {
-        throw new BadRequestException({
-          code: 'OBSERVATION_OUT_OF_RANGE',
-          detail: `${obs.observationType} must be between ${min} and ${max} ${typeDef.unit}`,
-        });
-      }
-      if (access.actorRole === 'PATIENT' && obs.source && obs.source !== 'PATIENT_SELF_REPORT') {
-        throw new ForbiddenException({ code: 'OBSERVATION_SOURCE_NOT_ALLOWED' });
-      }
-      if (access.actorRole === 'NURSE' && obs.source === 'CLINICAL_VERIFIED') {
-        throw new ForbiddenException({ code: 'OBSERVATION_SOURCE_NOT_ALLOWED' });
-      }
+    if (!Array.isArray(observations) || observations.length===0 || observations.length>20) {
+      throw new BadRequestException({code:'INVALID_OBSERVATIONS'});
     }
 
     return this.db.transaction(async client => {
-      const inserted: any[] = [];
-      for (const obs of observations) {
-        const typeDef = typeMap.get(obs.observationType)!;
-        const measuredAt = obs.measuredAt ? new Date(obs.measuredAt).toISOString() : new Date().toISOString();
-        const res = await client.query(`
-          INSERT INTO clinical_observations(
-            beneficiary_id, request_id, recorded_by_user_id, observation_type,
-            numeric_value, unit, source, notes, measured_at
-          )
-          VALUES($1, $2, $3, $4, $5, $6, coalesce($7, 'NURSE_VISIT'), $8, $9)
-          RETURNING *
-        `, [
-          beneficiaryId,
-          requestId ?? null,
-          actorUserId,
-          obs.observationType,
-          obs.numericValue,
-          typeDef.unit,
-          obs.source ?? (access.actorRole === 'PATIENT' ? 'PATIENT_SELF_REPORT' : 'NURSE_VISIT'),
-          obs.notes ?? null,
-          measuredAt,
-        ]);
-        inserted.push(res.rows[0]);
+      const actor=(await client.query<{role:string}>("SELECT role FROM users WHERE id=$1 AND status='ACTIVE'",
+        [actorUserId])).rows[0];
+      if (!actor || !['PATIENT','NURSE'].includes(actor.role)) {
+        throw new ForbiddenException({code:'OBSERVATION_SOURCE_NOT_ALLOWED'});
       }
-      return inserted;
+      const source=actor.role==='PATIENT' ? 'PATIENT_SELF_REPORT' : 'NURSE_VISIT';
+      for (const obs of observations) {
+        if (obs.source && obs.source!==source) {
+          throw new ForbiddenException({code:'OBSERVATION_SOURCE_NOT_ALLOWED'});
+        }
+        if (obs.measuredAt !== undefined && (!isISO8601(obs.measuredAt,{strict:true,strictSeparator:true}) ||
+            !Number.isFinite(Date.parse(obs.measuredAt)))) {
+          throw new BadRequestException({code:'INVALID_OBSERVATION_TIMESTAMP'});
+        }
+      }
+
+      let targetBeneficiary=beneficiaryId;
+      let operation: Awaited<ReturnType<typeof clinicalExecutionOperation>>|undefined;
+      if (actor.role==='NURSE') {
+        if (!requestId || !assignmentId || !operationId) conflict('ASSIGNMENT_CONTEXT_CHANGED');
+        const context: ClinicalExecutionContext={requestId,assignmentId,nurseUserId:actorUserId,operation:'OBSERVATION'};
+        const access=await this.clinicalAuthorization.lock(client,context);
+        if (targetBeneficiary && targetBeneficiary!==access.beneficiaryId) conflict('ASSIGNMENT_CONTEXT_CHANGED');
+        targetBeneficiary=access.beneficiaryId;
+        operation=await clinicalExecutionOperation(client,context,operationId,observations.map(obs=>[
+          obs.observationType,obs.numericValue,obs.measuredAt??null,obs.notes??null,obs.unit??null,obs.textValue??null,source,
+        ]));
+        if (operation.previous) {
+          return (await client.query(`SELECT o.* FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id,position)
+            JOIN clinical_observations o ON o.id=r.id ORDER BY r.position`,[operation.previous.target_ids])).rows;
+        }
+        if (!access.writable) conflict('ASSIGNMENT_CONTEXT_CHANGED');
+      } else {
+        if (assignmentId) throw new BadRequestException({code:'OBSERVATION_ASSIGNMENT_NOT_ALLOWED'});
+        if (requestId) {
+          const request=(await client.query<{beneficiary_id:string}>('SELECT beneficiary_id FROM care_requests WHERE id=$1',
+            [requestId])).rows[0];
+          if (!request || (targetBeneficiary && targetBeneficiary!==request.beneficiary_id)) {
+            throw new ForbiddenException({code:'VISIT_CONTEXT_INVALID'});
+          }
+          targetBeneficiary=request.beneficiary_id;
+        }
+        if (!targetBeneficiary) throw new BadRequestException({code:'BENEFICIARY_REQUIRED'});
+        const owner=(await client.query<{owner_user_id:string}>(
+          'SELECT owner_user_id FROM beneficiaries WHERE id=$1 FOR SHARE',[targetBeneficiary],
+        )).rows[0];
+        if (owner?.owner_user_id!==actorUserId) throw new ForbiddenException({code:'HEALTH_RECORD_ACCESS_DENIED'});
+      }
+
+      const types=(await client.query<{code:string;unit:string;min_value:string;max_value:string}>(`
+        SELECT code,unit,min_value,max_value FROM clinical_observation_types WHERE code=ANY($1::text[])
+      `,[[...new Set(observations.map(obs=>obs.observationType))]])).rows;
+      const typeMap=new Map(types.map(type=>[type.code,type]));
+      const recorded=[];
+      for (const obs of observations) {
+        const type=typeMap.get(obs.observationType);
+        if (!type) throw new BadRequestException({code:'INVALID_OBSERVATION_TYPE'});
+        if (!Number.isFinite(obs.numericValue) || obs.numericValue<Number(type.min_value) || obs.numericValue>Number(type.max_value)) {
+          throw new BadRequestException({code:'OBSERVATION_OUT_OF_RANGE'});
+        }
+        const row=(await client.query(`
+          INSERT INTO clinical_observations(beneficiary_id,request_id,assignment_id,recorded_by_user_id,
+            observation_type,numeric_value,unit,source,notes,measured_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10::timestamptz,statement_timestamp())) RETURNING *
+        `,[targetBeneficiary,requestId??null,assignmentId??null,actorUserId,obs.observationType,obs.numericValue,
+          type.unit,source,obs.notes??null,obs.measuredAt?new Date(obs.measuredAt).toISOString():null])).rows[0];
+        recorded.push(row);
+      }
+      await operation?.complete(recorded.map(row=>row.id as string));
+      await client.query(`INSERT INTO health_record_access_audit(actor_user_id,beneficiary_id,request_id,action)
+        VALUES($1,$2,$3,'RECORD_OBSERVATIONS')`,[actorUserId,targetBeneficiary,requestId??null]);
+      return recorded;
     });
   }
 
@@ -316,123 +340,89 @@ export class HealthRecordsService {
     };
   }
 
-  /** Saves visit note with 24h amendment window & version history */
+  /** Saves a note in its original assignment with a stable mutation receipt. */
   async saveVisitNote(nurseUserId: string, requestId: string, dto: VisitNoteInputDto, isDraft = false) {
-    if (!isDraft && !dto.clinicalNotes.trim()) {
-      throw new BadRequestException({code:'CLINICAL_VISIT_NOTE_REQUIRED'});
+    if (!dto.assignmentId || !dto.operationId || !Number.isSafeInteger(dto.expectedVersion) || dto.expectedVersion<0) {
+      conflict('ASSIGNMENT_CONTEXT_CHANGED');
     }
-    return this.db.transaction(async client => {
-      // The visit can be completed or reassigned while a note is in flight.
-      // Lock the request before resolving its current assignment.
-      const request=(await client.query<{beneficiary_id:string}>(`
-        SELECT beneficiary_id FROM care_requests WHERE id=$1 AND status IN ('ARRIVED','IN_SERVICE') FOR UPDATE
-      `,[requestId])).rows[0];
-      if (!request) throw new NotFoundException({code:'ACTIVE_ASSIGNMENT_NOT_FOUND'});
-      const beneficiaryId=request.beneficiary_id;
-      const assignment=(await client.query<{id:string}>(`
-        SELECT a.id FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
-        JOIN beneficiaries b ON b.id=$3 AND b.consent_status='GRANTED'
-        WHERE a.request_id=$1 AND a.status='ACTIVE' AND n.user_id=$2 FOR UPDATE OF a
-      `,[requestId,nurseUserId,beneficiaryId])).rows[0];
-      if (!assignment) throw new NotFoundException({code:'ACTIVE_ASSIGNMENT_NOT_FOUND'});
-      const existing = await client.query(
-        `SELECT * FROM clinical_visit_notes WHERE assignment_id=$1 AND nurse_user_id=$2 FOR UPDATE`,
-        [assignment.id,nurseUserId],
-      );
+    const notes=dto.clinicalNotes.trim();
+    const reason=dto.amendmentReason?.trim()||null;
+    const materials=(dto.materialsUsed??[]).map(item=>({name:item.name,quantity:item.quantity}));
+    const aftercare=dto.followupRecommendations??null;
+    const patientResponse=dto.patientResponse??null;
+    if (!isDraft && !notes) throw new BadRequestException({code:'CLINICAL_VISIT_NOTE_REQUIRED'});
 
-      if (!existing.rowCount) {
-        // Create new note
-        const res = await client.query(`
-          INSERT INTO clinical_visit_notes(
-            request_id, beneficiary_id, nurse_user_id, status, services_performed,
-            clinical_notes, materials_used, patient_response, followup_recommendations,
-            submitted_at, finalized_at, assignment_id
-          )
-          VALUES($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11, $12)
-          RETURNING *
-        `, [
-          requestId,
-          beneficiaryId,
-          nurseUserId,
-          isDraft ? 'DRAFT' : 'SUBMITTED',
-          JSON.stringify(dto.servicesPerformed ?? []),
-          dto.clinicalNotes,
-          JSON.stringify(dto.materialsUsed ?? []),
-          dto.patientResponse ?? null,
-          dto.followupRecommendations ?? null,
-          isDraft ? null : new Date().toISOString(),
-          isDraft ? null : new Date().toISOString(),
-          assignment.id,
-        ]);
-        await client.query(`INSERT INTO health_record_access_audit(
-          actor_user_id,beneficiary_id,request_id,action,context_reason
-        ) VALUES($1,$2,$3,'SUBMIT_VISIT_NOTE','ASSIGNED_VISIT')`, [nurseUserId,beneficiaryId,requestId]);
-        return res.rows[0];
+    return this.db.transaction(async client=>{
+      const context: ClinicalExecutionContext={requestId,assignmentId:dto.assignmentId,nurseUserId,operation:'VISIT_NOTE'};
+      const access=await this.clinicalAuthorization.lock(client,context);
+      const operation=await clinicalExecutionOperation(client,context,dto.operationId,
+        [dto.expectedVersion,notes,materials,patientResponse,aftercare,reason,isDraft,(dto.servicesPerformed??[]).map(service=>[
+          service.serviceId,service.titleAr??null,service.quantity??null,service.status,
+          service.reason??null,service.skipReason??null,
+        ])]);
+      if (operation.previous) {
+        const receipt=operation.previous;
+        const replay=(await client.query(`
+          SELECT to_jsonb(n) AS snapshot FROM clinical_visit_notes n WHERE n.id=$1 AND n.version=$2
+          UNION ALL
+          SELECT snapshot FROM clinical_note_versions WHERE note_id=$1 AND version_number=$2
+          LIMIT 1
+        `,[receipt.target_ids[0],receipt.note_version])).rows[0];
+        if (!replay) conflict('CLINICAL_NOTE_VERSION_CONFLICT');
+        return replay.snapshot;
       }
+      if (!access.writable) conflict('ASSIGNMENT_CONTEXT_CHANGED');
+      const current=(await client.query(`SELECT *,submitted_at < statement_timestamp()-interval '24 hours' AS amendment_expired
+        FROM clinical_visit_notes WHERE assignment_id=$1 AND nurse_user_id=$2 FOR UPDATE`,
+      [dto.assignmentId,nurseUserId])).rows[0];
+      if ((current?.version??0)!==dto.expectedVersion) conflict('CLINICAL_NOTE_VERSION_CONFLICT');
 
-      // Existing note update/amendment
-      const current = existing.rows[0];
-      const hoursSinceSubmitted = current.submitted_at
-        ? (Date.now() - new Date(current.submitted_at).getTime()) / (3600 * 1000)
-        : 0;
-
-      // Archive previous version if note was already submitted
-      if (current.status !== 'DRAFT') {
-        if (!dto.amendmentReason) {
-          throw new BadRequestException({ code: 'AMENDMENT_REASON_MANDATORY' });
+      const submitted=current && current.status!=='DRAFT';
+      if (submitted) {
+        if (current.status==='FINALIZED' || current.amendment_expired || !current.submitted_at) {
+          conflict('CLINICAL_NOTE_AMENDMENT_WINDOW_EXPIRED');
         }
-
-        await client.query(`
-          INSERT INTO clinical_note_versions(note_id, version_number, snapshot, amended_by, amendment_reason)
-          VALUES($1, $2, $3::jsonb, $4, $5)
-        `, [
-          current.id,
-          current.version,
-          JSON.stringify(current),
-          nurseUserId,
-          dto.amendmentReason,
-        ]);
+        if (isDraft) conflict('CLINICAL_NOTE_ALREADY_SUBMITTED');
+        if (!reason) throw new BadRequestException({code:'AMENDMENT_REASON_MANDATORY'});
       }
 
-      const nextStatus = current.status === 'DRAFT'
-        ? (isDraft ? 'DRAFT' : 'SUBMITTED')
-        : (hoursSinceSubmitted <= 24 ? 'AMENDED' : 'FINALIZED');
-
-      const res = await client.query(`
-        UPDATE clinical_visit_notes
-        SET services_performed = $2::jsonb,
-            clinical_notes = $3,
-            materials_used = $4::jsonb,
-            patient_response = $5,
-            followup_recommendations = $6,
-            amendment_reason = $7,
-            version = version + 1,
-            status = $8,
-            submitted_at = CASE WHEN $8='DRAFT' THEN submitted_at ELSE coalesce(submitted_at,statement_timestamp()) END,
-            updated_at = now()
-        WHERE id = $1
-        RETURNING *
-      `, [
-        current.id,
-        JSON.stringify(dto.servicesPerformed ?? []),
-        dto.clinicalNotes,
-        JSON.stringify(dto.materialsUsed ?? []),
-        dto.patientResponse ?? null,
-        dto.followupRecommendations ?? null,
-        dto.amendmentReason ?? null,
-        nextStatus,
-      ]);
-
+      // Execution outcomes come from the request items, never the description sent by a device.
+      const services=(await client.query(`
+        SELECT i.service_id AS "serviceId",s.title_ar AS "titleAr",i.item_status AS status,
+          i.performed_quantity AS quantity,i.status_reason AS reason
+        FROM care_request_items i JOIN services s ON s.id=i.service_id
+        WHERE i.request_id=$1 AND i.outcome_assignment_id=$2 ORDER BY i.created_at,i.id
+      `,[requestId,dto.assignmentId])).rows;
+      const values=[JSON.stringify(services),notes,JSON.stringify(materials),patientResponse,aftercare];
+      const nextStatus=submitted?'AMENDED':isDraft?'DRAFT':'SUBMITTED';
+      let saved;
+      if (current) {
+        const {amendment_expired: _,...snapshot}=current;
+        await client.query(`INSERT INTO clinical_note_versions(note_id,version_number,snapshot,amended_by,amendment_reason)
+          VALUES($1,$2,$3::jsonb,$4,$5)`,[current.id,current.version,JSON.stringify(snapshot),nurseUserId,reason??'DRAFT_UPDATED']);
+        saved=(await client.query(`UPDATE clinical_visit_notes SET services_performed=$2::jsonb,clinical_notes=$3,
+          materials_used=$4::jsonb,patient_response=$5,followup_recommendations=$6,amendment_reason=$7,status=$8,
+          version=version+1,updated_at=statement_timestamp(),
+          submitted_at=CASE WHEN $8='DRAFT' THEN submitted_at ELSE coalesce(submitted_at,statement_timestamp()) END
+          WHERE id=$1 AND version=$9 RETURNING *`,[current.id,...values,reason,nextStatus,dto.expectedVersion])).rows[0];
+      } else {
+        saved=(await client.query(`INSERT INTO clinical_visit_notes(request_id,beneficiary_id,nurse_user_id,assignment_id,
+          status,services_performed,clinical_notes,materials_used,patient_response,followup_recommendations,submitted_at)
+          VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9,$10,
+            CASE WHEN $5='DRAFT' THEN NULL ELSE statement_timestamp() END) RETURNING *`,
+        [requestId,access.beneficiaryId,nurseUserId,dto.assignmentId,nextStatus,...values])).rows[0];
+      }
+      if (!saved) conflict('CLINICAL_NOTE_VERSION_CONFLICT');
+      await operation.complete([saved.id],saved.version);
       await client.query(`INSERT INTO health_record_access_audit(
-        actor_user_id,beneficiary_id,request_id,action,context_reason
-      ) VALUES($1,$2,$3,'AMEND_VISIT_NOTE',$4)`, [nurseUserId,beneficiaryId,requestId,dto.amendmentReason ?? 'DRAFT_UPDATED']);
-
-      return res.rows[0];
+        actor_user_id,beneficiary_id,request_id,action,context_reason) VALUES($1,$2,$3,$4,$5)`,
+      [nurseUserId,access.beneficiaryId,requestId,current?'AMEND_VISIT_NOTE':'SUBMIT_VISIT_NOTE','ASSIGNED_VISIT']);
+      return saved;
     });
   }
 
   /** Gets visit clinical note and its version history */
-  async getVisitNote(actorUserId: string, requestId: string) {
+  async getVisitNote(actorUserId: string, requestId: string, assignmentId?: string) {
     const request=(await this.db.query<{beneficiary_id:string}>(
       'SELECT beneficiary_id FROM care_requests WHERE id=$1',[requestId],
     )).rows[0];
@@ -444,9 +434,10 @@ export class HealthRecordsService {
       LEFT JOIN request_assignments a ON a.id=n.assignment_id AND a.request_id=n.request_id
       WHERE n.request_id=$1
         AND (NOT $2::boolean OR (n.nurse_user_id=$3 AND a.status='ACTIVE'))
+        AND ($4::uuid IS NULL OR n.assignment_id=$4)
       ORDER BY (a.status='ACTIVE') DESC NULLS LAST,a.accepted_at DESC NULLS LAST,n.created_at DESC,n.id
       LIMIT 1
-    `, [requestId,access.isAssignedNurse,actorUserId]);
+    `, [requestId,access.isAssignedNurse,actorUserId,assignmentId??null]);
 
     if (!noteRes.rowCount) throw new NotFoundException({ code: 'CLINICAL_NOTE_NOT_FOUND' });
     const note = noteRes.rows[0];

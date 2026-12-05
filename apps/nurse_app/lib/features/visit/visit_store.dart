@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../guardian.dart';
 import 'pending_cash_collection_store.dart';
+import 'clinical_execution.dart';
 
 enum NurseVisitPhase {
   idle,
@@ -113,6 +114,20 @@ class VisitStore extends ChangeNotifier {
       activeSnapshot == null || activeSnapshot!.allowedActions.isEmpty
           ? true
           : activeSnapshot!.allowedActions.contains(action);
+
+  Future<NurseClinicalExecution> clinicalExecution(String expectedRequestId, String expectedAssignmentId) async {
+    final currentSession = _sessionGeneration;
+    final currentAssignment = _assignmentGeneration;
+    bool current() => currentSession == _sessionGeneration &&
+        currentAssignment == _assignmentGeneration &&
+        requestId == expectedRequestId && assignmentId == expectedAssignmentId &&
+        (phase == NurseVisitPhase.arrived || phase == NurseVisitPhase.inService);
+    if (!current()) throw changedClinicalAssignment;
+    final owner = await api.currentUserId();
+    if (owner == null || !current()) throw changedClinicalAssignment;
+    return NurseClinicalExecution(api: api, isCurrent: current, ownerUserId: owner,
+      requestId: expectedRequestId, assignmentId: expectedAssignmentId);
+  }
 
   void _onEvent(RealtimeEvent ev) {
     final evReqId = ev.payload['requestId']?.toString() ?? ev.payload['request_id']?.toString();

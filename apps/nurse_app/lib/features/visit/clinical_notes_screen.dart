@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../core/nurse_session_coordinator.dart';
+import 'clinical_execution.dart';
 
 /// Nurse vital observations & clinical notes screen.
 /// Uses exact observationType codes constrained in migration 045:
@@ -29,6 +30,9 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
   String? _error;
   String? _savedObservations;
   String? _submittedNote;
+  int _noteVersion = 0;
+  late final _assignmentId = widget.session.visit.assignmentId;
+  NurseClinicalExecution? _execution;
   late Future<AeroObservationsData?> _initialNote;
 
   @override
@@ -39,17 +43,41 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
 
   Future<AeroObservationsData?> _loadNote() async {
     if (kDemoMode) return null;
+    final assignmentId = _assignmentId;
+    if (assignmentId == null) throw changedClinicalAssignment;
+    final execution = await widget.session.visit.clinicalExecution(widget.requestId, assignmentId);
+    _execution = execution;
+    Map<String, dynamic> note = {};
     try {
-      final note = await widget.session.api.getMap(
-        '/v1/visits/${widget.requestId}/clinical-notes',
-      );
-      final text = note['clinical_notes'] as String?;
-      if (_isSubmitted(note)) _submittedNote = text;
-      return AeroObservationsData(notes: text ?? '');
+      final path = Uri(path:'/v1/visits/${widget.requestId}/clinical-notes',
+        queryParameters:{'assignmentId':assignmentId});
+      note = await widget.session.api.getMap(path.toString());
     } catch (error) {
-      if (mapApiFailure(error).code == 'CLINICAL_NOTE_NOT_FOUND') return null;
-      rethrow;
+      if (mapApiFailure(error).code != 'CLINICAL_NOTE_NOT_FOUND') rethrow;
     }
+    execution.assertCurrent();
+    final noteOperation = await execution.pendingPayload('note');
+    final observationsOperation = await execution.pendingPayload('observations');
+    final notePayload = noteOperation?['payload'] as Map<String, dynamic>?;
+    final oldObservations = observationsOperation?['payload'] as Map<String, dynamic>?;
+    final measurements = <String,num>{
+      for (final value in (oldObservations?['observations'] as List? ?? const []))
+        if (value is Map<String,dynamic> && value['observationType'] is String && value['numericValue'] is num)
+          value['observationType'] as String:value['numericValue'] as num,
+    };
+    _submittedNote = _isSubmitted(note) && notePayload==null ? note['clinical_notes'] as String? : null;
+    _noteVersion = (notePayload?['expectedVersion'] ?? note['version']) as int? ?? 0;
+    return AeroObservationsData(
+      notes: (notePayload?['clinicalNotes'] ?? note['clinical_notes']) as String? ?? '',
+      amendmentReason: notePayload?['amendmentReason'] as String? ?? '',
+      systolic: measurements['SYSTOLIC_BP']?.toInt(),
+      diastolic: measurements['DIASTOLIC_BP']?.toInt(),
+      heartRate: measurements['HEART_RATE']?.toInt(),
+      bloodGlucose: measurements['BLOOD_GLUCOSE']?.toDouble(),
+      oxygenSaturation: measurements['O2_SATURATION']?.toInt(),
+      temperature: measurements['TEMPERATURE']?.toDouble(),
+      painLevel: measurements['PAIN_SCORE']?.toInt(),
+    );
   }
 
   bool _isSubmitted(Map<String, dynamic> note) =>
@@ -114,29 +142,30 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
       }
 
       if (!kDemoMode) {
+        final execution = _execution;
+        if (execution == null) throw changedClinicalAssignment;
+        execution.assertCurrent();
         final observations = jsonEncode(obsList);
         if (obsList.isNotEmpty && _savedObservations != observations) {
-          await widget.session.api.post('/v1/health-records/observations', {
-            'requestId': widget.requestId,
-            'observations': obsList,
-          });
+          await execution.submit(kind:'observations',endpoint:'/v1/health-records/observations',
+            payload:{'requestId':widget.requestId,'observations':obsList});
           _savedObservations = observations;
         }
         if (_submittedNote != data.notes) {
-          final result = await widget.session.api
-              .post('/v1/visits/${widget.requestId}/clinical-notes', {
-                'clinicalNotes': data.notes,
-                if (_submittedNote != null)
-                  'amendmentReason': data.amendmentReason,
-              });
+          final result = await execution.submit(kind:'note',
+            endpoint:'/v1/visits/${widget.requestId}/clinical-notes',
+            payload:{
+              'clinicalNotes':data.notes,
+              'expectedVersion':_noteVersion,
+              if (data.amendmentReason.trim().isNotEmpty) 'amendmentReason':data.amendmentReason,
+            },
+            isConfirmed:_isSubmitted);
           if (!_isSubmitted(result)) {
-            if (mounted)
-              setState(
-                () => _error = 'لم يؤكد الخادم إرسال الملاحظة السريرية.',
-              );
+            if (mounted) setState(() => _error = 'لم يؤكد الخادم إرسال الملاحظة السريرية.');
             return;
           }
-          _submittedNote = data.notes;
+          _noteVersion=result['version'] as int? ?? _noteVersion;
+          _submittedNote=data.notes;
         }
       }
 

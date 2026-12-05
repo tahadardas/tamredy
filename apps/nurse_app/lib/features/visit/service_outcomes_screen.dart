@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:tamreedy_core/tamreedy_core.dart';
 import '../../core/nurse_session_coordinator.dart';
 import 'clinical_notes_screen.dart';
+import 'clinical_execution.dart';
 import 'visit_store.dart';
 
 class _OutcomeDraft {
@@ -51,7 +52,7 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
 
   late final _assignmentId = widget.session.visit.assignmentId;
   late final _requestId = widget.session.visit.requestId;
-  String get _draftKey => 'nurse_outcomes_draft_$_assignmentId';
+  NurseClinicalExecution? _execution;
 
   @override
   void initState() {
@@ -66,9 +67,12 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
     });
     try {
       Map<String, dynamic> savedMap = const {};
-      final rawSaved = await widget.session.api
-          .readLocal(_draftKey)
-          .timeout(const Duration(milliseconds: 250), onTimeout: () => null);
+      final req=_requestId;
+      final assignment=_assignmentId;
+      if (!kDemoMode && (req == null || assignment == null)) throw changedClinicalAssignment;
+      final execution = kDemoMode ? null : await widget.session.visit.clinicalExecution(req!,assignment!);
+      _execution=execution;
+      final rawSaved = await execution?.readDraft('outcomes_draft');
       if (rawSaved != null && rawSaved.isNotEmpty) {
         final dec = jsonDecode(rawSaved);
         if (dec is Map) savedMap = Map<String, dynamic>.from(dec);
@@ -81,7 +85,12 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
       } else if (!kDemoMode && widget.session.visit.assignmentId != null) {
         unawaited(widget.session.visit.refreshAssignmentDetail().catchError((_) {}));
       }
+      execution?.assertCurrent();
+      if (!mounted) return;
       final items = widget.session.visit.items;
+      for (final draft in _drafts) {
+        draft.dispose();
+      }
       _drafts = [
         for (final it in items)
           _OutcomeDraft(
@@ -108,7 +117,11 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
         'note': d.noteCtrl.text.trim(),
       };
     }
-    await widget.session.api.writeLocal(_draftKey, jsonEncode(map));
+    try {
+      await _execution?.writeDraft('outcomes_draft',jsonEncode(map));
+    } catch (e) {
+      if (mounted && !_saving) setState(()=>_error=explainError(e));
+    }
   }
 
   bool _validate() {
@@ -174,22 +187,22 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
           payload['reason'] = d.noteCtrl.text.trim();
         }
         if (!kDemoMode) {
-          await widget.session.api.post(
-            '/v1/nurse/requests/$_requestId/items/${d.item['id']}/outcome',
-            payload,
-          );
+          final execution=_execution;
+          if (execution == null) throw changedClinicalAssignment;
+          await execution.submit(kind:'outcome_${d.item['id']}',
+            endpoint:'/v1/nurse/requests/$_requestId/items/${d.item['id']}/outcome',
+            payload:payload);
+
         }
         d.item['item_status'] = d.status;
         checkAssignment();
       }
 
+      // Individual outcomes have been confirmed. Clearing the editor draft
+      // before completion avoids accessing the old assignment after release.
+      await _execution?.writeDraft('outcomes_draft',null);
+      checkAssignment();
       await visit.completeVisit();
-
-      try {
-        await widget.session.api.writeLocal(_draftKey, null);
-      } catch (_) {
-        debugPrint('Could not clear the completed visit outcome draft.');
-      }
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop();
       }
