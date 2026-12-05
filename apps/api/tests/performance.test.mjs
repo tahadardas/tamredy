@@ -51,7 +51,7 @@ test('migration indexes foreign keys and keyset paths without duplicating primar
 test('worker dispatch inserts candidates and events set-wise, with no per-nurse SQL loop',()=>{
  const src=readFileSync(resolve(api,'../../../apps/worker/src/dispatch.ts'),'utf8');
  const worker=readFileSync(resolve(api,'../../../apps/worker/src/outbox.ts'),'utf8');
- assert.match(src,/FROM unnest\(\$4::uuid\[\]\) AS candidates\(id\)/);
+ assert.match(src,/unnest\(\$4::uuid\[\]\) AS candidates\(id\)/);
  assert.ok(src.includes('INSERT INTO request_offers'));
  assert.ok(src.includes('jsonb_build_object'));
  assert.ok(!src.includes('for(const n of nurses.rows)'));

@@ -28,7 +28,7 @@ test('review does not charge without recorded evidence, and ledger correction is
   const user=await insert("INSERT INTO users(phone_e164,role) VALUES('+963911990102','NURSE') RETURNING id");
   const patient=await insert("INSERT INTO users(phone_e164,role) VALUES('+963911990103','PATIENT') RETURNING id");
   const nurse=await insert('INSERT INTO nurses(user_id) VALUES($1) RETURNING id',[user]);
-  const beneficiary=await insert("INSERT INTO beneficiaries(owner_user_id,display_name) VALUES($1,'مستفيد') RETURNING id",[patient]);
+  const beneficiary=await insert("INSERT INTO beneficiaries(owner_user_id,display_name,consent_status) VALUES($1,'مستفيد','GRANTED') RETURNING id",[patient]);
   const service=await insert("INSERT INTO services(code,title_ar,price_amount) VALUES('RC7_FEE_TEST','خدمة',99) RETURNING id");
   const request=await insert(`INSERT INTO care_requests(requester_user_id,beneficiary_id,service_id,location,
     location_source,address_text,price_amount,currency_code,commission_bps,amount_due,distance_fee,tax_amount,
@@ -47,7 +47,8 @@ test('review does not charge without recorded evidence, and ledger correction is
   const intent={action:'VERIFIED_DISTANCE',reason:'مسافة مثبتة',idempotencyKey:key,
     expectedExceptionVersion:1,expectedInvoiceVersion:1};
   await assert.rejects(review.resolve(admin,id,intent),error=>error.response?.code==='BILLING_DISTANCE_EVIDENCE_REQUIRED');
-  await db.query("UPDATE request_assignments SET departed_at=statement_timestamp() WHERE id=$1",[assignment]);
+  await db.query(`UPDATE request_assignments SET departed_at=statement_timestamp(),
+    eta_reference_at=statement_timestamp(),eta_version=1,eta_status='ETA_UNAVAILABLE' WHERE id=$1`,[assignment]);
   await db.query(`INSERT INTO request_events(request_id,actor_user_id,event_type,payload)
     VALUES($1,$2,'billing.travel_departure_evidence_recorded',
       jsonb_build_object('assignmentId',$3::uuid,'distanceMeters',2500,'calculationMethod','GEODESIC_ROAD_FACTOR','roadFactor',1.3))`,

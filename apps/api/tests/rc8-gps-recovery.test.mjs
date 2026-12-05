@@ -90,7 +90,7 @@ test('missing GPS hash, GEO, and due checkpoint recover from the last committed 
   const checkpoint=(await db.query('SELECT sequence_number,session_id,captured_at FROM nurse_locations WHERE nurse_id=$1',[nurse])).rows[0];
   assert.equal(checkpoint.sequence_number,105);
   assert.equal(checkpoint.session_id,session);
-  assert.equal(Date.parse(checkpoint.captured_at),captured.getTime());
+  assert.equal(new Date(checkpoint.captured_at).getTime(),captured.getTime());
 
   await redis.hset(key,'sequenceNumber','106','capturedAtEpochMs',captured.getTime()+1,'payloadDigest','3'.repeat(64));
   await reconcileLocationFences(pool,redis);

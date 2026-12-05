@@ -24,7 +24,12 @@ export async function migrateBillingFixtures(pg) {
     }
   }
   await pg.exec(readFileSync(new URL('099_rc6_assignment_financial_holds.sql',folder),'utf8'));
+  // Migration 021 owns this key; these fixtures only need it as a reference target.
+  if (!(await pg.query("SELECT 1 FROM pg_constraint WHERE conname='uq_assignment_request_reference'")).rows.length) {
+    await pg.exec('ALTER TABLE request_assignments ADD CONSTRAINT uq_assignment_request_reference UNIQUE (request_id,id)');
+  }
   await pg.exec(readFileSync(new URL('112_rc7_billing_exception_resolution.sql',folder),'utf8'));
+  await pg.exec(readFileSync(new URL('113_rc7_visit_clinical_note_assignment.sql',folder),'utf8'));
   const travel=readFileSync(new URL('101_rc6_assignment_travel_distance.sql',folder),'utf8');
   await pg.exec(travel.slice(0,travel.indexOf('-- Preserve')));
   await pg.exec(`ALTER TABLE care_requests ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'INSTANT',

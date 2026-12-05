@@ -17,6 +17,9 @@ class _VisitCompletionApi extends TamreedyApi {
   final clearedDrafts = <String>[];
 
   @override
+  Future<String?> currentUserId() async => 'nurse-a';
+
+  @override
   Future<String?> readLocal(String key) async => null;
 
   @override
@@ -44,8 +47,8 @@ class _VisitCompletionApi extends TamreedyApi {
   }
 }
 
-NurseSessionCoordinator _buildMockNurseSession() {
-  final session = NurseSessionCoordinator();
+NurseSessionCoordinator _buildMockNurseSession({TamreedyApi? api}) {
+  final session = NurseSessionCoordinator(apiOverride: api);
   session.nurseFullName = 'سارة الخطيب';
   session.nurseNumber = 'RN-204';
   session.ratingAvg = 4.9;
@@ -149,7 +152,7 @@ void main() {
   });
 
   testWidgets('ServiceOutcomesScreen starts with NO default COMPLETED status and enforces explicit documentation', (tester) async {
-    final session = _buildMockNurseSession();
+    final session = _buildMockNurseSession(api: _VisitCompletionApi());
     addTearDown(session.dispose);
 
     session.visit.assignmentId = 'a-1';
@@ -203,7 +206,9 @@ void main() {
     expect(find.text('فتح الملاحظات السريرية'), findsOneWidget);
     expect(find.text('يرجى توثيق الملاحظات السريرية للزيارة قبل إنهائها'), findsOneWidget);
     expect(session.visit.phase, NurseVisitPhase.inService);
-    expect(api.clearedDrafts, isEmpty);
+    // Every outcome is already confirmed here, so only the editor draft is cleared.
+    const draftKey = 'clinical_execution_nurse-a_r-1_a-1_outcomes_draft';
+    expect(api.clearedDrafts, [draftKey]);
 
     api.clinicalNoteSaved = true;
     await tester.ensureVisible(complete);
@@ -213,6 +218,6 @@ void main() {
     expect(find.text('إنهاء الزيارة والتحصيل'), findsOneWidget);
     expect(session.visit.phase, NurseVisitPhase.completed);
     expect(api.calls, List.filled(2, '/v1/nurse/assignments/a-1/complete'));
-    expect(api.clearedDrafts, ['nurse_outcomes_draft_a-1']);
+    expect(api.clearedDrafts, [draftKey, draftKey]);
   });
 }

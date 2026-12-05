@@ -86,7 +86,7 @@ test('only an admin may close a stalled visit with no delivered service, billing
   const abortedAssignment=(await one('INSERT INTO request_assignments(request_id,nurse_id) VALUES($1,$2) RETURNING id',
     [aborted,nurse])).id;
   const aborts=new SafeAbortService(new SafeAbortRepository(db),new SafetyRepository(db));
-  const interrupted=await aborts.abort(nurseUser,abortedAssignment,{reason:'تعذر الاستمرار بأمان'});
+  const interrupted=await aborts.abort(nurseUser,abortedAssignment,{reason:'UNSAFE_LOCATION'});
   await db.query("UPDATE incidents SET status='RESOLVED' WHERE request_id=$1",[aborted]);
   assert.equal((await one('SELECT session_id FROM emergency_events WHERE id=$1',[interrupted.eventId])).session_id,null);
   const abortedVersion=(await one('SELECT version FROM care_requests WHERE id=$1',[aborted])).version;

@@ -100,9 +100,13 @@ test('assignment chat isolation, sender replays, and committed notification enve
   assert.equal(cursor.micros,'123456');
 
   const unrelated=await requestId('ASSIGNED');
+  // A fresh assignment isolates the foreign key from the one-conversation-per-assignment index.
+  const otherRequest=await requestId('ASSIGNED');
+  const detached=(await one('INSERT INTO request_assignments(request_id,nurse_id) VALUES($1,$2) RETURNING id',
+    [otherRequest,profileA])).id;
   await assert.rejects(db.query(`
     INSERT INTO conversations(request_id,assignment_id,type) VALUES($1,$2,'VISIT')
-  `,[unrelated,b]),{code:'23503'});
+  `,[unrelated,detached]),{code:'23503'});
   await assert.rejects(db.query(`
     INSERT INTO conversations(request_id,assignment_id,type) VALUES($1,$2,'VISIT')
   `,[request,b]),{code:'23505'});

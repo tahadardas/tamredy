@@ -41,7 +41,13 @@ const matches = (url, route) => { const u = url.split('/'); return u.length === 
 const norm = u => u.split('?')[0].replace(/\$\{[^}]*\}/g, 'x').replace(/\$[A-Za-z_]\w*/g, 'x').replace(/\/+$/, '');
 function used(files, re) {
   const out = new Set();
-  for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(re)) out.add(norm(m[1]));
+  for (const f of files) {
+    let source = readFileSync(f, 'utf8');
+    // A file-local `const root = '/v1/...'` is a prefix, not a call: expand it into the calls that use it.
+    const prefix = source.match(/^const root = '(\/v1\/[^']*)';/m);
+    if (prefix) source = source.replace(prefix[0], '').replaceAll('${root}', prefix[1]);
+    for (const m of source.matchAll(re)) out.add(norm(m[1]));
+  }
   return [...out].filter(u => u.startsWith('/v1/') && u !== '/v1/auth' && u !== '/v1/admin/x');
 }
 

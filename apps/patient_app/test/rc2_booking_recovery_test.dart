@@ -95,8 +95,15 @@ BookingDraftStore readyDraft(
   draft.selectedBeneficiaryId = 'beneficiary-a';
   draft.locationPoint = kDamascus;
   draft.addressLabel = 'دمشق، المزة';
+  // A confirmed pin with a landmark; the open market needs no live phone fix.
+  draft.addressDetails = 'مقابل الصيدلية';
+  draft.addressPinConfirmed = true;
+  draft.bookingMode = 'OPEN';
   draft.estimateStatus = EstimateStatus.verified;
-  draft.capabilities = const ServerCapabilities(ordersAccepting: true);
+  draft.capabilities = const ServerCapabilities(
+    ordersAccepting: true,
+    openMarketplaceEnabled: true,
+  );
   addTearDown(draft.dispose);
   addTearDown(catalog.dispose);
   return draft;
