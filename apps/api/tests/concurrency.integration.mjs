@@ -105,8 +105,8 @@ test('100 simultaneous acceptors and a cancel/accept race leave one durable outc
         now(),now()+interval '1 minute',3000,60,120,100 FROM unnest($1::uuid[]) AS id
     `,[requests,ids.patient,ids.beneficiary,ids.service]);
     await client.query(`
-      INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at)
-      SELECT r.id,n.id,1,r.search_expires_at FROM care_requests r CROSS JOIN nurses n
+      INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at,search_generation)
+      SELECT r.id,n.id,1,r.search_expires_at,r.search_started_at FROM care_requests r CROSS JOIN nurses n
       WHERE r.id=ANY($1::uuid[]) AND n.id=ANY($2::uuid[])
     `,[requests,nurseIds]);
   });
