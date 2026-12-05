@@ -63,6 +63,7 @@ const _codes = <String, String>{
   'PROPOSAL_NOT_PENDING': 'هذا العرض لم يعد متاحاً',
   'PROPOSAL_VERSION_CONFLICT': 'تم تحديث العرض، يرجى إعادة المحاولة',
   'WALLET_NOT_ENABLED': 'المحفظة الإلكترونية غير مفعلة حاليًا؛ الدفع نقدي عند الزيارة',
+  'CONVERSATION_CLOSED': 'انتهت هذه المحادثة. تبقى الرسائل السابقة متاحة للقراءة.',
   'ASSIGNMENT_CONTEXT_CHANGED': 'تغيّر إسناد الزيارة. افتح الزيارة الحالية للتحقق منها.',
   'CLINICAL_NOTE_VERSION_CONFLICT': 'تغيّرت نسخة الملاحظة. أعد فتحها لمراجعة النسخة الحالية.',
   'CLINICAL_NOTE_AMENDMENT_WINDOW_EXPIRED': 'انتهت مهلة تعديل الملاحظة السريرية.',

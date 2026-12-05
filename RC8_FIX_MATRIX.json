@@ -1,0 +1,331 @@
+[
+  {
+    "fixId": "RC8-001",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/src/health-records/health-records.service.ts"
+    ],
+    "originalLines": "160–234,320–340",
+    "rootCause": "Clinical writes inferred the assignment at submission time.",
+    "changedFiles": [
+      "apps/api/src/health-records/clinical-execution-authorization.service.ts"
+    ],
+    "correctedFunctions": [
+      "authorize"
+    ],
+    "migrationIds": [
+      "114"
+    ],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "sharp-edges",
+      "flutter-apply-architecture-best-practices",
+      "flutter-add-widget-test"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "a24e454",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-002",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/src/health-records/health-records.service.ts"
+    ],
+    "originalLines": "373–430",
+    "rootCause": "Amendment deadline, versions and replay were not enforced together.",
+    "changedFiles": [
+      "apps/api/src/health-records/clinical-execution-operation.ts"
+    ],
+    "correctedFunctions": [
+      "saveVisitNote"
+    ],
+    "migrationIds": [
+      "114"
+    ],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "property-based-testing",
+      "post-patch-validation"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "39a3409",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-003",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/src/clinical-reports/clinical-reports.service.ts"
+    ],
+    "originalLines": "59–184",
+    "rootCause": "Reports used request creation time and unverified license text.",
+    "changedFiles": [
+      "apps/api/src/clinical-reports/clinical-reports.service.ts"
+    ],
+    "correctedFunctions": [
+      "report generation"
+    ],
+    "migrationIds": [
+      "114"
+    ],
+    "appliedSkills": [],
+    "verificationCommand": "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "a24e454",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-004",
+    "severity": "P1",
+    "originalFiles": [
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "originalLines": "79–117",
+    "rootCause": "An unresolved travel fee had no immutable review evidence path.",
+    "changedFiles": [
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "correctedFunctions": [
+      "review / resolve"
+    ],
+    "migrationIds": [
+      "115"
+    ],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "sharp-edges",
+      "vercel-react-best-practices"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "0a8871f",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-005",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "originalLines": "121–157",
+    "rootCause": "Issuing a travel adjustment did not invalidate both apps’ invoice state.",
+    "changedFiles": [
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "correctedFunctions": [
+      "applyCorrection"
+    ],
+    "migrationIds": [
+      "115"
+    ],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "flutter-apply-architecture-best-practices",
+      "flutter-add-widget-test"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "0a8871f",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-006",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts"
+    ],
+    "originalLines": "185–205",
+    "rootCause": "Assignment replay checked hold presence without confirming funding identity.",
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts"
+    ],
+    "correctedFunctions": [
+      "accept"
+    ],
+    "migrationIds": [],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "sharp-edges",
+      "property-based-testing"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc8-assignment-reservation.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "0a8871f",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-007",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/nurse_app/lib/features/communication/nurse_chat_screen.dart"
+    ],
+    "originalLines": "24–173",
+    "rootCause": "Nurse reads and sends could use different conversation identifiers.",
+    "changedFiles": [
+      "packages/flutter_core/lib/src/core/conversation_store.dart"
+    ],
+    "correctedFunctions": [
+      "refresh / send"
+    ],
+    "migrationIds": [],
+    "appliedSkills": [
+      "sharp-edges",
+      "flutter-apply-architecture-best-practices",
+      "dart-add-unit-test"
+    ],
+    "verificationCommand": "flutter test test/conversation_store_test.dart (packages/flutter_core)",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "eb85773",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-008",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/worker/src/push.ts"
+    ],
+    "originalLines": "490–514,612–632",
+    "rootCause": "Push delivery lacked current conversation/assignment authorization.",
+    "changedFiles": [
+      "packages/backend-policy/chat-event-authorization.mjs"
+    ],
+    "correctedFunctions": [
+      "allowedChatEventIndexes / chatEventAccess"
+    ],
+    "migrationIds": [],
+    "appliedSkills": [
+      "sharp-edges",
+      "property-based-testing",
+      "post-patch-validation"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc7_chat_isolation.test.mjs apps/worker/tests/push.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "eb85773",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-009",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/worker/src/location-reconciliation.ts"
+    ],
+    "originalLines": "RC7 baseline",
+    "rootCause": "Redis loss could hide a newer committed accepted GPS point.",
+    "changedFiles": [
+      "apps/worker/src/location-reconciliation.ts"
+    ],
+    "correctedFunctions": [
+      "reconcileLocationFences"
+    ],
+    "migrationIds": [
+      "116"
+    ],
+    "appliedSkills": [
+      "supabase-postgres-best-practices",
+      "sharp-edges",
+      "post-patch-validation"
+    ],
+    "verificationCommand": "node --test apps/api/tests/rc8-gps-recovery.test.mjs",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "0338025",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-010",
+    "severity": "P0",
+    "originalFiles": [
+      "apps/api/scripts/rc7-mixed-load.mjs"
+    ],
+    "originalLines": "38–41,288–342",
+    "rootCause": "Mixed load closed offers before counting all open-offer pushes.",
+    "changedFiles": [
+      "apps/api/scripts/rc8-load-scenarios.mjs"
+    ],
+    "correctedFunctions": [
+      "runRc8Scenarios / evaluateRc8"
+    ],
+    "migrationIds": [],
+    "appliedSkills": [],
+    "verificationCommand": "node apps/api/scripts/rc8-mixed-load.mjs (isolated CI)",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "e20efb9",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-011",
+    "severity": "P0",
+    "originalFiles": [
+      ".github/workflows/production-release-gate.yml"
+    ],
+    "originalLines": "1–51,285–414",
+    "rootCause": "RC7 evidence could not verify the RC8 candidate source.",
+    "changedFiles": [
+      ".github/workflows/production-release-gate.yml"
+    ],
+    "correctedFunctions": [
+      "candidate / software-acceptance"
+    ],
+    "migrationIds": [
+      "114–116"
+    ],
+    "appliedSkills": [
+      "verification-before-completion"
+    ],
+    "verificationCommand": "python scripts/test-rc3-release.py; GitHub production release gate",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": "eb85773",
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  },
+  {
+    "fixId": "RC8-012",
+    "severity": "P1",
+    "originalFiles": [
+      "packages/backend-policy/schema.mjs"
+    ],
+    "originalLines": "RC7 baseline",
+    "rootCause": "Shared contracts diverged between application entry points.",
+    "changedFiles": [
+      "docs/RC8_KERNEL_CONTRACTS.md"
+    ],
+    "correctedFunctions": [
+      "shared contracts"
+    ],
+    "migrationIds": [
+      "114–116"
+    ],
+    "appliedSkills": [
+      "verification-before-completion"
+    ],
+    "verificationCommand": "Full RC8 regression and exact-source CI",
+    "verificationResult": "IMPLEMENTED_NOT_VERIFIED",
+    "commitSha": null,
+    "remainingBlockers": [
+      "Final exact-source evidence is delivered by the release gate and local verification artifacts."
+    ]
+  }
+]

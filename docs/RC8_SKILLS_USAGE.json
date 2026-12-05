@@ -1,0 +1,220 @@
+[
+  {
+    "skill": "supabase-postgres-best-practices",
+    "sourceRepository": "https://github.com/supabase/agent-skills",
+    "sourceCommit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+    "appliedFixIds": [
+      "RC8-001",
+      "RC8-002",
+      "RC8-004",
+      "RC8-005",
+      "RC8-006",
+      "RC8-009"
+    ],
+    "appliedRules": [
+      "lock-short-transactions",
+      "lock-deadlock-prevention",
+      "schema-foreign-key-indexes"
+    ],
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/health-records/clinical-execution-authorization.service.ts",
+      "apps/api/src/health-records/clinical-execution-operation.ts",
+      "apps/api/src/pricing/billing-exceptions.service.ts",
+      "apps/worker/src/location-reconciliation.ts"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+      "node --test apps/api/tests/rc8-assignment-reservation.test.mjs",
+      "node --test apps/api/tests/rc8-gps-recovery.test.mjs"
+    ]
+  },
+  {
+    "skill": "sharp-edges",
+    "sourceRepository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/sharp-edges/skills/sharp-edges/SKILL.md",
+    "appliedFixIds": [
+      "RC8-001",
+      "RC8-004",
+      "RC8-006",
+      "RC8-007",
+      "RC8-008",
+      "RC8-009"
+    ],
+    "appliedRules": [
+      "Fail closed on mismatched assignment, recipient and evidence",
+      "Require explicit mutation context"
+    ],
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/health-records/clinical-execution-authorization.service.ts",
+      "apps/api/src/pricing/billing-exceptions.service.ts",
+      "apps/worker/src/location-reconciliation.ts",
+      "packages/backend-policy/chat-event-authorization.mjs",
+      "packages/flutter_core/lib/src/core/conversation_store.dart"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+      "node --test apps/api/tests/rc8-assignment-reservation.test.mjs",
+      "flutter test test/conversation_store_test.dart (packages/flutter_core)",
+      "node --test apps/api/tests/rc7_chat_isolation.test.mjs apps/worker/tests/push.test.mjs",
+      "node --test apps/api/tests/rc8-gps-recovery.test.mjs"
+    ]
+  },
+  {
+    "skill": "property-based-testing",
+    "sourceRepository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/property-based-testing/skills/property-based-testing/SKILL.md",
+    "appliedFixIds": [
+      "RC8-002",
+      "RC8-006",
+      "RC8-008"
+    ],
+    "appliedRules": [
+      "Verify replay consistency, scoped identity and funding invariants over representative input domains"
+    ],
+    "changedFiles": [
+      "apps/api/src/dispatch/dispatch.service.ts",
+      "apps/api/src/health-records/clinical-execution-operation.ts",
+      "packages/backend-policy/chat-event-authorization.mjs"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc8-assignment-reservation.test.mjs",
+      "node --test apps/api/tests/rc7_chat_isolation.test.mjs apps/worker/tests/push.test.mjs"
+    ]
+  },
+  {
+    "skill": "flutter-apply-architecture-best-practices",
+    "sourceRepository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/flutter-apply-architecture-best-practices/SKILL.md",
+    "appliedFixIds": [
+      "RC8-001",
+      "RC8-005",
+      "RC8-007"
+    ],
+    "appliedRules": [
+      "One state owner and session-bound asynchronous operations"
+    ],
+    "changedFiles": [
+      "apps/api/src/health-records/clinical-execution-authorization.service.ts",
+      "apps/api/src/pricing/billing-exceptions.service.ts",
+      "packages/flutter_core/lib/src/core/conversation_store.dart"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs",
+      "flutter test test/conversation_store_test.dart (packages/flutter_core)"
+    ]
+  },
+  {
+    "skill": "flutter-add-widget-test",
+    "sourceRepository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/flutter-add-widget-test/SKILL.md",
+    "appliedFixIds": [
+      "RC8-001",
+      "RC8-005"
+    ],
+    "appliedRules": [
+      "Exercise effects of user-visible retries and late state transitions"
+    ],
+    "changedFiles": [
+      "apps/api/src/health-records/clinical-execution-authorization.service.ts",
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs"
+    ]
+  },
+  {
+    "skill": "dart-add-unit-test",
+    "sourceRepository": "https://github.com/flutter/agent-plugins",
+    "sourceCommit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "skillPath": "skills/dart-add-unit-test/SKILL.md",
+    "appliedFixIds": [
+      "RC8-007"
+    ],
+    "appliedRules": [
+      "Exercise empty conversations, stable retries and logout invalidation"
+    ],
+    "changedFiles": [
+      "packages/flutter_core/lib/src/core/conversation_store.dart"
+    ],
+    "verificationEvidence": [
+      "flutter test test/conversation_store_test.dart (packages/flutter_core)"
+    ]
+  },
+  {
+    "skill": "vercel-react-best-practices",
+    "sourceRepository": "https://github.com/vercel-labs/agent-skills",
+    "sourceCommit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+    "skillPath": "skills/react-best-practices/SKILL.md",
+    "appliedFixIds": [
+      "RC8-004"
+    ],
+    "appliedRules": [
+      "Local request deduplication and cancellation of obsolete render effects"
+    ],
+    "changedFiles": [
+      "apps/api/src/pricing/billing-exceptions.service.ts"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc7_billing_exceptions.test.mjs"
+    ]
+  },
+  {
+    "skill": "verification-before-completion",
+    "sourceRepository": "https://github.com/obra/superpowers",
+    "sourceCommit": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "skillPath": "skills/verification-before-completion/SKILL.md",
+    "appliedFixIds": [
+      "RC8-011",
+      "RC8-012"
+    ],
+    "appliedRules": [
+      "Require fresh exact-source checks for successful acceptance claims"
+    ],
+    "changedFiles": [
+      ".github/workflows/production-release-gate.yml",
+      "docs/RC8_KERNEL_CONTRACTS.md"
+    ],
+    "verificationEvidence": [
+      "python scripts/test-rc3-release.py; GitHub production release gate",
+      "Full RC8 regression and exact-source CI"
+    ]
+  },
+  {
+    "skill": "post-patch-validation",
+    "sourceRepository": "https://github.com/trailofbits/skills",
+    "sourceCommit": "149d7b21f4067765b82e67029730b42d228ef4b4",
+    "skillPath": "plugins/post-patch-validation/skills/post-patch-validation/SKILL.md",
+    "appliedFixIds": [
+      "RC8-002",
+      "RC8-008",
+      "RC8-009"
+    ],
+    "appliedRules": [
+      "Verify the updated contracts in the final regression with isolated synthetic fixtures"
+    ],
+    "changedFiles": [
+      "apps/api/src/health-records/clinical-execution-operation.ts",
+      "apps/worker/src/location-reconciliation.ts",
+      "packages/backend-policy/chat-event-authorization.mjs"
+    ],
+    "verificationEvidence": [
+      "node --test apps/api/tests/rc8-clinical-integrity.test.mjs",
+      "node --test apps/api/tests/rc7_chat_isolation.test.mjs apps/worker/tests/push.test.mjs",
+      "node --test apps/api/tests/rc8-gps-recovery.test.mjs"
+    ]
+  }
+]
