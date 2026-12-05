@@ -149,7 +149,7 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
 
   function startWorker(account) {
     const child=spawn(process.execPath,[
-      '--import',fileURLToPath(new URL('./rc7-push-fixture.mjs',import.meta.url)),
+      '--import',new URL('./rc7-push-fixture.mjs',import.meta.url).href,
       fileURLToPath(new URL('../../worker/dist/main.js',import.meta.url)),
     ],{env:{...process.env,...environment,FCM_SERVICE_ACCOUNT_JSON:JSON.stringify(account),
       TAMREEDY_RC7_PUSH_FIXTURE:'true',DATABASE_POOL_MAX:String(pools.workerMax)},stdio:['ignore','pipe','pipe']});
