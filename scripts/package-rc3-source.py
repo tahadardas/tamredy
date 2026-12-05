@@ -35,6 +35,18 @@ RC7_MIGRATIONS = {
     "109_rc7_assignment_chat_isolation.sql", "110_rc7_assignment_source_identity.sql",
     "111_rc7_location_recovery_fence.sql", "112_rc7_billing_exception_resolution.sql",
 }
+RC8_VERSION = "3.1.0-rc.8"
+RC8_TARGET = "feature/tamreedy-rc8-engineering-acceptance"
+RC8_BASE = "cb5925c5c2f7fb19f0eb3388bdfe4f33b0078780"
+RC8_MIGRATIONS = RC7_MIGRATIONS | {
+    "113_rc7_visit_clinical_note_assignment.sql",
+    "114_rc8_clinical_execution_identity.sql", "115_rc8_billing_travel_evidence.sql",
+    "116_rc8_accepted_location_recovery.sql",
+}
+RELEASE_PROFILES = {
+    RC7_VERSION: (RC7_TARGET, RC7_BASE, RC7_MIGRATIONS),
+    RC8_VERSION: (RC8_TARGET, RC8_BASE, RC8_MIGRATIONS),
+}
 SECRET_STEM = re.compile(r"(?:^|[-_.])(?:fcm|firebase|service[-_]account|secrets?)(?:[-_.]|$)", re.I)
 CREDENTIAL = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
 
@@ -129,8 +141,9 @@ def release_identity(stage, migrations):
     if not match:
         raise ValueError("Committed source does not identify a supported release candidate")
     version, number = match.groups()
-    if version == RC7_VERSION and not RC7_MIGRATIONS <= set(migrations):
-        raise ValueError("Required RC7 migrations missing from the source snapshot")
+    profile = RELEASE_PROFILES.get(version)
+    if profile and not profile[2] <= set(migrations):
+        raise ValueError(f"Required RC{number} migrations missing from the source snapshot")
     return version, f"rc{number}"
 
 
@@ -152,9 +165,10 @@ def main():
         files, migrations = copy_source(snapshot, stage)
         version, release_tag = release_identity(stage, migrations)
         identity = {"sourceCommit": commit, "releaseVersion": version}
-        if version == RC7_VERSION:
-            identity.update({"targetBranch": RC7_TARGET, "auditedBaseCommit": RC7_BASE})
-            subprocess.run(["git", "merge-base", "--is-ancestor", RC7_BASE, commit], cwd=repository, check=True)
+        if profile := RELEASE_PROFILES.get(version):
+            target, base, _ = profile
+            identity.update({"targetBranch": target, "auditedBaseCommit": base})
+            subprocess.run(["git", "merge-base", "--is-ancestor", base, commit], cwd=repository, check=True)
         marker = json.dumps(identity, indent=2).encode() + b"\n"
         name = "release-source.json"
         (stage / name).write_bytes(marker)

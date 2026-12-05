@@ -108,7 +108,7 @@ class ReleaseChecks(unittest.TestCase):
         old = "1" * 40
         newer = "2" * 40
         accepted = {
-            "sourceCommit": old, "releaseVersion": checks.RELEASE_VERSION, "targetBranch": checks.RC7_TARGET,
+            "sourceCommit": old, "releaseVersion": checks.RELEASE_VERSION, "targetBranch": checks.RELEASE_BRANCH,
             "softwareAcceptanceStatus": "SOFTWARE_ACCEPTANCE_PASS",
             "ci": {"testedSourceCommit": old, "workflow": "production-release-gate.yml", "runId": 1,
                    "runAttempt": 1, "jobs": dict.fromkeys(checks.MANDATORY_JOBS, "PASSED")},

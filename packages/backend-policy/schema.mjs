@@ -97,8 +97,18 @@ export const requiredMigrations = Object.freeze([
   "102_rc6_location_payload_identity.sql",
   "103_rc6_offer_revision_lock_order.sql",
   "104_rc6_offer_revision_read_model.sql",
+  "105_patient_support_conversations.sql",
+  "106_confirmed_visit_location.sql",
   "107_admin_stalled_request_closure.sql",
-  "108_support_complaints_workspace.sql"
+  "108_support_complaints_workspace.sql",
+  "109_rc7_assignment_chat_isolation.sql",
+  "110_rc7_assignment_source_identity.sql",
+  "111_rc7_location_recovery_fence.sql",
+  "112_rc7_billing_exception_resolution.sql",
+  "113_rc7_visit_clinical_note_assignment.sql",
+  "114_rc8_clinical_execution_identity.sql",
+  "115_rc8_billing_travel_evidence.sql",
+  "116_rc8_accepted_location_recovery.sql"
 ]);
 export function missingMigrations(applied) {
   const names = new Set(applied);

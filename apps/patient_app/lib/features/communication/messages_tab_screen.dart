@@ -44,6 +44,7 @@ class MessagesTabScreen extends StatelessWidget {
                               builder: (_) => VisitChatScreen(
                                 session: session,
                                 requestId: activeReq.id,
+                                assignmentId: activeReq.assignmentId,
                                 peerName: activeReq.nurseName ?? 'الممرض المعتمد',
                               ),
                             ),

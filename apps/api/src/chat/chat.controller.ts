@@ -52,9 +52,9 @@ class MarkReadDto {
 export class ChatController {
   constructor(private readonly chat: ChatService, private readonly support: PatientSupportService) {}
 
-  private async visitOrSupport(r: AuthRequest, requestId: string) {
+  private async visitOrSupport(r: AuthRequest, requestId: string, expectedAssignmentId?:string) {
     try {
-      return await this.chat.getOrCreateVisitConversation(requestId, r.user!.id);
+      return await this.chat.getOrCreateVisitConversation(requestId, r.user!.id,expectedAssignmentId);
     } catch (error) {
       if (r.user!.role !== 'PATIENT' || !(error instanceof BadRequestException) ||
         (error.getResponse() as {code?: string}).code !== 'NO_ASSIGNED_NURSE_YET') throw error;
@@ -72,8 +72,9 @@ export class ChatController {
   async openVisitConversation(
     @Request() r: AuthRequest,
     @Param('requestId',ParseUUIDPipe) requestId: string,
+    @Query('assignmentId',new ParseUUIDPipe({optional:true})) assignmentId?: string,
   ) {
-    return this.visitOrSupport(r,requestId);
+    return this.visitOrSupport(r,requestId,assignmentId);
   }
 
   @Get('conversations/:id/messages')
@@ -83,8 +84,10 @@ export class ChatController {
     @Param('id',ParseUUIDPipe) conversationId: string,
     @Query('limit') limit?: string,
     @Query('before',new ParseUUIDPipe({optional:true})) before?: string,
+    @Query('snapshot') snapshot?:string,
   ) {
     const numLimit = limit ? parseInt(limit, 10) : 50;
+    if (snapshot==='1') return this.chat.getSnapshot(r.user!.id,conversationId,numLimit,before);
     return this.chat.getMessages(r.user!.id, conversationId, numLimit, before);
   }
 
@@ -104,11 +107,7 @@ export class ChatController {
     @Request() r: AuthRequest,
     @Body() body: RequestChatMessageDto,
   ) {
-    let convId = body.conversationId;
-    if (!convId && body.requestId) {
-      const conv = await this.visitOrSupport(r,body.requestId);
-      convId = conv.id;
-    }
+    const convId = body.conversationId;
     if (!convId) throw new BadRequestException({code:'CHAT_CONVERSATION_REQUIRED'});
     return this.chat.sendMessage(r.user!.id, convId, body);
   }

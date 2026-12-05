@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { DbService } from '../db/db.service.js';
 import type { RecipientRole } from '../notifications/notification-routing.js';
@@ -24,7 +24,7 @@ export class ChatService {
     return this.authorization.assertAllowed(userId,conversationId,operation);
   }
 
-  async getOrCreateVisitConversation(requestId: string, requestingUserId: string) {
+  async getOrCreateVisitConversation(requestId: string, requestingUserId: string, expectedAssignmentId?:string) {
     return this.db.transaction(async client=>{
       const request = (await client.query<{requester_user_id:string;status:string}>(
         'SELECT requester_user_id,status FROM care_requests WHERE id=$1 FOR UPDATE',[requestId],
@@ -36,12 +36,17 @@ export class ChatService {
         FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
         WHERE a.request_id=$1 AND (
           (a.status IN ('ACTIVE','RESERVED') AND $2 IN ('SCHEDULED','ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED'))
-          OR ($2='COMPLETED' AND a.status='RELEASED' AND a.reason='COMPLETED')
+          OR ($2='COMPLETED' AND a.status='RELEASED' AND EXISTS (
+            SELECT 1 FROM visits v WHERE v.assignment_id=a.id AND v.completed_at IS NOT NULL
+          ))
         )
         ORDER BY a.accepted_at DESC,a.id DESC LIMIT 1
       `,[requestId,request.status])).rows[0];
       if (requestingUserId!==request.requester_user_id && requestingUserId!==assignment?.nurse_user_id) {
         throw new ForbiddenException({code:'UNAUTHORIZED_FOR_VISIT_CHAT'});
+      }
+      if (expectedAssignmentId && expectedAssignmentId!==assignment?.id) {
+        throw new ConflictException({code:'ASSIGNMENT_CONTEXT_CHANGED'});
       }
       if (!assignment) throw new BadRequestException({code:'NO_ASSIGNED_NURSE_YET'});
 
@@ -90,19 +95,35 @@ export class ChatService {
   }
 
   async getMessages(userId: string, conversationId: string, limit = 50, beforeId?: string) {
-    await this.authorization.assertAllowed(userId,conversationId,'READ');
+    return (await this.getSnapshot(userId,conversationId,limit,beforeId)).items;
+  }
+
+  async getSnapshot(userId: string, conversationId: string, limit = 50, beforeId?: string) {
+    const conversation = await this.authorization.assertAllowed(userId,conversationId,'READ');
     const pageSize = Number.isSafeInteger(limit)?Math.min(Math.max(1,limit),100):50;
     const result = await this.db.query(`
       SELECT m.id,m.conversation_id,m.sender_user_id,m.client_message_id,
         m.message_type,m.content,m.attachment_url,m.attachment_meta,m.reply_to_message_id,
-        m.status,m.has_contact_advisory,m.created_at,u.role AS sender_role
+        m.status,m.has_contact_advisory,
+        to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,u.role AS sender_role,
+        EXISTS(SELECT 1 FROM conversation_members cm JOIN users reader ON reader.id=cm.user_id
+          AND reader.status='ACTIVE' AND reader.role=cm.role
+          WHERE cm.conversation_id=m.conversation_id AND cm.user_id<>m.sender_user_id
+          AND (cm.last_read_at,cm.last_read_message_id)>=(m.created_at,m.id)
+          AND ($5::uuid IS NULL OR cm.user_id IN (
+            SELECT r.requester_user_id FROM care_requests r WHERE r.id=$4
+            UNION ALL
+            SELECT n.user_id FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id WHERE a.id=$5
+          ))) AS is_read
       FROM chat_messages m LEFT JOIN users u ON u.id=m.sender_user_id
       WHERE m.conversation_id=$1 AND ($2::uuid IS NULL OR (m.created_at,m.id)<(
         SELECT created_at,id FROM chat_messages WHERE id=$2 AND conversation_id=$1
       ))
       ORDER BY m.created_at DESC,m.id DESC LIMIT $3
-    `,[conversationId,beforeId??null,pageSize]);
-    return result.rows.reverse();
+    `,[conversationId,beforeId??null,pageSize,conversation.request_id,conversation.assignment_id]);
+    return {conversation:{id:conversation.id,type:conversation.type,status:conversation.status,
+      request_id:conversation.request_id,assignment_id:conversation.assignment_id,can_send:conversation.can_send},
+      items:result.rows.reverse()};
   }
 
   async sendMessage(userId: string, conversationId: string, dto: SendChatMessageDto) {
@@ -138,22 +159,22 @@ export class ChatService {
     return this.db.transaction(async client=>{
       await this.authorization.lockForWrite(client,conversationId);
       const access=await this.authorization.assertAllowed(userId,conversationId,'MARK_READ',client);
-      const target=(await client.query<{created_at:Date}>(
-        'SELECT created_at FROM chat_messages WHERE id=$1 AND conversation_id=$2',[messageId,conversationId],
-      )).rows[0];
+      const target=(await client.query<{created_at:string}>(`
+        SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+        FROM chat_messages WHERE id=$1 AND conversation_id=$2`,[messageId,conversationId])).rows[0];
       if (!target) throw new NotFoundException({code:'CHAT_MESSAGE_NOT_FOUND'});
       const updated=await client.query(`
-        UPDATE conversation_members SET last_read_message_id=$3,last_read_at=$4
-        WHERE conversation_id=$1 AND user_id=$2
-          AND (last_read_at IS NULL OR last_read_at<$4
-            OR (last_read_at=$4 AND last_read_message_id<$3))
-      `,[conversationId,userId,messageId,target.created_at]);
+        UPDATE conversation_members cm SET last_read_message_id=m.id,last_read_at=m.created_at
+        FROM chat_messages m
+        WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND m.id=$3 AND m.conversation_id=cm.conversation_id
+          AND (cm.last_read_at IS NULL OR (cm.last_read_at,cm.last_read_message_id)<(m.created_at,m.id))
+      `,[conversationId,userId,messageId]);
       if (updated.rowCount) {
         for (const recipient of await this.recipients(client,conversationId,userId)) {
           await enqueueChatEvent(client,{
             eventType:'chat.read',conversationId,requestId:access.request_id,assignmentId:access.assignment_id,
             recipientUserId:recipient.user_id,recipientRole:recipient.role,messageId,
-            extra:{readByUserId:userId,lastReadMessageId:messageId,readAt:target.created_at.toISOString()},
+            extra:{readByUserId:userId,lastReadMessageId:messageId,readAt:target.created_at},
           });
         }
       }

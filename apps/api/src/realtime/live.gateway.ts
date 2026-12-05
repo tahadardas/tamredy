@@ -208,9 +208,19 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
   }
   private async canAccessEntity(userId: string, type: string, payload: PrivateEventEnvelope): Promise<boolean> {
     if (type==='chat.message' || type==='chat.read') {
-      return typeof payload.conversationId==='string' && typeof payload.messageId==='string'
-        && this.conversationAuthorization.canDeliver(userId,payload.conversationId,
-          typeof payload.assignmentId==='string'?payload.assignmentId:null);
+      return payload.recipientUserId===userId && this.conversationAuthorization.canDeliverEvent(payload);
+    }
+    if (type==='payment.invoice_adjusted') {
+      if (typeof payload.invoiceId!=='string' || typeof payload.requestId!=='string' ||
+          typeof payload.assignmentId!=='string') return false;
+      const result = await this.db.query(`SELECT 1 FROM invoices i JOIN visits v ON v.id=i.visit_id
+        JOIN care_requests r ON r.id=i.request_id
+        JOIN request_assignments a ON a.id=v.assignment_id AND a.request_id=r.id
+        JOIN nurses n ON n.id=a.nurse_id
+        WHERE i.id=$1 AND r.id=$2 AND a.id=$3 AND (
+          ($5='PATIENT' AND r.requester_user_id=$4) OR ($5='NURSE' AND n.user_id=$4)
+        )`,[payload.invoiceId,payload.requestId,payload.assignmentId,userId,payload.recipientRole]);
+      return !!result.rowCount;
     }
     if (type==='tracking.updated') {
       const tracking=await this.db.query(`SELECT 1 FROM care_requests r

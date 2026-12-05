@@ -142,10 +142,14 @@ class PatientRouter {
                 session: session,
                 requestId: target.requestId!,
                 conversationId: target.conversationId,
+                assignmentId: target.assignmentId,
                 peerName: 'الممرض المعتمد',
               ),
             ),
           );
+        } else if (target.conversationId case final id?) {
+          n.push(MaterialPageRoute<void>(builder:(_)=>SupportChatScreen(
+            api:session.api,eventBus:session.eventBus,conversationId:id)));
         } else {
           switchTab(2);
         }

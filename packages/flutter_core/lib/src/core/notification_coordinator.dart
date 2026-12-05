@@ -346,6 +346,7 @@ class NotificationCoordinator {
         kind: NotificationRouteKind.chatConversation,
         eventType: e.eventType,
         requestId: e.requestId,
+        assignmentId: e.assignmentId,
         conversationId: e.conversationId,
       );
     }

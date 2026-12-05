@@ -27,3 +27,6 @@ export 'src/design/widgets/tam_connection_banner.dart';
 export 'src/trusted_contacts_screen.dart';
 export 'src/emergency_directory_screen.dart';
 export 'src/support_center_screen.dart';
+export 'src/support_chat_screen.dart';
+export 'src/conversation_screen.dart';
+export 'src/core/conversation_store.dart';

@@ -9,9 +9,9 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASE_VERSION = "3.1.0-rc.7"
+RELEASE_VERSION = "3.1.0-rc.8"
 OPERATIONAL_CURRENCY = "SYP_NEW"
-RC7_TARGET = "feature/tamreedy-rc7-final-software-acceptance"
+RELEASE_BRANCH = "feature/tamreedy-rc8-engineering-acceptance"
 MANDATORY_JOBS = ("backend", "flutter", "docker-smoke", "performance", "release-package", "security-regression")
 
 
@@ -50,8 +50,8 @@ def migrations(manifest, names):
 def verify_acceptance(manifest):
     source = manifest["sourceCommit"]
     check(isinstance(source, str) and re.fullmatch(r"[a-f0-9]{40}", source), "Invalid release source commit")
-    check(manifest.get("releaseVersion") == RELEASE_VERSION and manifest.get("targetBranch") == RC7_TARGET,
-          "Release is outside the RC7 acceptance track")
+    check(manifest.get("releaseVersion") == RELEASE_VERSION and manifest.get("targetBranch") == RELEASE_BRANCH,
+          "Release is outside the RC8 acceptance track")
     check(manifest.get("softwareAcceptanceStatus") == "SOFTWARE_ACCEPTANCE_PASS",
           "Software acceptance did not pass")
     ci = manifest.get("ci", {})
@@ -128,7 +128,7 @@ def verify_bundle(manifest_path, release, transfer):
     marker = load(release / "release-source.json")
     check(marker["sourceCommit"] == manifest["sourceCommit"], "Extracted release commit differs from manifest")
     if manifest.get("releaseVersion") == RELEASE_VERSION:
-        check(marker.get("releaseVersion") == RELEASE_VERSION and marker.get("targetBranch") == RC7_TARGET,
+        check(marker.get("releaseVersion") == RELEASE_VERSION and marker.get("targetBranch") == RELEASE_BRANCH,
               "Archive does not belong to the RC7 acceptance track")
     names = [p.name for p in (release / "infra/db/migrations").glob("*.sql")]
     migrations(manifest, names)

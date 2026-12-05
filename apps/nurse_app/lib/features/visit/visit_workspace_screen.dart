@@ -159,6 +159,7 @@ class VisitWorkspaceScreen extends StatelessWidget {
                                 builder: (_) => NurseChatScreen(
                                   session: session,
                                   requestId: v.requestId!,
+                                  assignmentId: v.assignmentId,
                                   patientName: v.patientName ?? 'المريض',
                                 ),
                               ),

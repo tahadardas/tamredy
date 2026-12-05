@@ -1,2 +1,2 @@
-# RC7 checksums are generated with the certificate from the exact GitHub Actions source commit.
-# Download SHA256SUMS.txt and RELEASE_MANIFEST.json from the same rc7-acceptance artifact.
+# RC8 checksums are generated with the certificate from the exact GitHub Actions source commit.
+# Download SHA256SUMS.txt and RELEASE_MANIFEST.json from the same rc8-acceptance artifact.

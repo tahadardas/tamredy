@@ -94,10 +94,14 @@ class NurseRouter {
                 session: session,
                 requestId: reqId,
                 conversationId: target.conversationId,
+                assignmentId: target.assignmentId,
                 patientName: matchingPatient,
               ),
             ),
           );
+        } else if (target.conversationId case final id?) {
+          n.push(MaterialPageRoute<void>(builder:(_)=>SupportChatScreen(
+            api:session.api,eventBus:session.eventBus,conversationId:id)));
         } else {
           n.push(
             MaterialPageRoute<void>(

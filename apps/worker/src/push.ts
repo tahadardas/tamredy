@@ -1,5 +1,6 @@
 import { createPrivateKey, randomUUID } from 'node:crypto';
 import { callIsRinging } from './call-delivery.ts';
+import { allowedChatEventIndexes, chatEventAccess, chatEventCandidate } from '../../../packages/backend-policy/chat-event-authorization.mjs';
 import jwt from 'jsonwebtoken';
 
 const PATIENT_PUSH_TYPES = new Set(['request.assigned', 'chat.message', 'call.incoming']);
@@ -384,11 +385,13 @@ export async function pushDeliverBatch(
     if (e.payload?.recipientRole === 'ADMIN' || e.payload?.targetApp === 'ADMIN_WEB') return [];
 
     if (!pushCopy(e.event_type, e.payload, e.payload?.recipientRole)) return [];
-    const users = [...new Set([...(e.payload.recipientUserIds ?? []), ...(e.payload.recipientUserId ? [e.payload.recipientUserId] : [])])];
+    const chat = e.event_type==='chat.message';
+    const users = chat ? (e.payload.recipientUserId?[e.payload.recipientUserId]:[]) :
+      [...new Set([...(e.payload.recipientUserIds ?? []), ...(e.payload.recipientUserId ? [e.payload.recipientUserId] : [])])];
     const alarm = alarmOn && ALARM_EVENT_TYPES.has(e.event_type);
     const expiresAt = e.payload.expiresAt ? new Date(e.payload.expiresAt) : null;
     const recipientRole = e.payload.recipientRole ? String(e.payload.recipientRole) : undefined;
-    const targetApp = e.payload.targetApp ? String(e.payload.targetApp) : targetAppForRole(recipientRole);
+    const targetApp = e.payload.targetApp ? String(e.payload.targetApp) : chat?'':targetAppForRole(recipientRole);
 
     return users.map(u => ({
       eventId: e.id,
@@ -442,12 +445,29 @@ export async function pushDeliverBatch(
   ])));
   const deliveryKey = (item: typeof planned[number], token: string | null) =>
     JSON.stringify([String(item.eventId), item.user, token]);
+  const chatItems = planned.filter(item=>item.data.type==='chat.message');
+  const allowedIndexes = await allowedChatEventIndexes(db,chatItems.map(item=>item.data));
+  const eligibleChats = new Set(chatItems.filter((_,index)=>allowedIndexes.has(index)));
+
+  const abandonChat = async (item: typeof planned[number], token: string|null) => {
+    if (recorded.has(deliveryKey(item,token))) return;
+    await db.query(`INSERT INTO notification_deliveries(
+      event_id,recipient_user_id,device_token,channel,status,attempts,last_error_code,payload,expires_at
+      ) VALUES($1,$2,$3,'FCM_PUSH','ABANDONED',1,'CHAT_ACCESS_ENDED',$4::jsonb,$5)`,
+    [item.eventId,item.user,token,JSON.stringify(item.data),item.expiresAt]);
+  };
 
   const deadTokens: string[] = [];
   let sentCount = 0;
   let failedCount = 0;
 
   const deliver = async (item: typeof planned[number]) => {
+    const chat = item.data.type==='chat.message';
+    const candidate = chat ? chatEventCandidate(item.data) : null;
+    if (chat && (!eligibleChats.has(item) || !candidate)) {
+      await abandonChat(item,null);
+      return;
+    }
     const rawDevices = byUser.get(item.user) ?? [];
     // Strict role/app isolation: never deliver if token role/appType is missing or mismatched
     const devices = rawDevices.filter(dev => {
@@ -491,9 +511,16 @@ export async function pushDeliverBatch(
       const valid = await db.query(`SELECT 1 FROM device_tokens dt
         JOIN users u ON u.id=dt.user_id AND u.status='ACTIVE' AND u.role=dt.role
         JOIN device_sessions ds ON ds.id=dt.session_id AND ds.user_id=dt.user_id AND ds.revoked_at IS NULL
+        ${candidate?`CROSS JOIN (SELECT $2::uuid user_id,$3::text recipient_role,$4::text target_app,
+          $5::uuid conversation_id,$6::uuid assignment_id,$7::uuid message_id) candidate`:''}
         WHERE dt.token=$1 AND dt.user_id=$2 AND dt.active_status='ACTIVE'
-          AND dt.role=$3 AND dt.app_type=$4`,[dev.token,item.user,dev.tokenRole,dev.appType]);
-      if (!valid.rowCount) continue;
+          AND dt.role=$3 AND dt.app_type=$4 ${candidate?`AND ${chatEventAccess}`:''}`,
+      [dev.token,item.user,dev.tokenRole,dev.appType,...(candidate?
+        [candidate.conversation_id,candidate.assignment_id,candidate.message_id]:[])]);
+      if (!valid.rowCount) {
+        if (chat) await abandonChat(item,dev.token);
+        continue;
+      }
       const resolvedRole = item.recipientRole ?? dev.userRole ?? item.data.recipientRole ?? '';
       const eventType = item.data.type ?? '';
       const copy = pushCopy(eventType, item.data, resolvedRole || undefined);
@@ -582,30 +609,42 @@ export async function retryPendingPushes(db: Db, fcm: FcmClient): Promise<number
     return t === 'offer.created' ? open.has(row.payload?.offerId ?? '') : ALARM_EVENT_TYPES.has(t);
   });
   const alarmOn = hasRetryAlarm && await alarmEnabled(db);
+  const chatRetries = pending.rows.filter(row=>row.payload?.type==='chat.message');
+  const allowedChats = await allowedChatEventIndexes(db,chatRetries.map(row=>row.payload));
+  const eligibleChats = new Set(chatRetries.filter((_,index)=>allowedChats.has(index)));
   let retriedCount = 0;
   for (const row of pending.rows) {
     const finish = (changes: string, values: unknown[] = []) => db.query(`
       UPDATE notification_deliveries SET ${changes},retry_lease_token=NULL,retry_lease_until=NULL
       WHERE id=$1 AND retry_lease_token=$2
     `,[row.id,lease,...values]);
-    const payload = typeof row.payload === 'object' ? row.payload : {};
+    const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    const chat = payload.type==='chat.message';
+    const candidate = chat ? chatEventCandidate(payload) : null;
+    if (chat && (!eligibleChats.has(row) || !candidate || candidate.user_id!==row.recipient_user_id)) {
+      await finish("status='ABANDONED',last_error_code='CHAT_ACCESS_ENDED'");
+      continue;
+    }
     const expectedRole = typeof payload.recipientRole === 'string' && payload.recipientRole ? payload.recipientRole : null;
     const expectedApp = typeof payload.targetApp === 'string' && payload.targetApp ? payload.targetApp : null;
     const deviceCount = (await db.query(
       `SELECT 1 FROM device_tokens dt
        JOIN users u ON u.id = dt.user_id AND u.status = 'ACTIVE'
        JOIN device_sessions ds ON ds.id = dt.session_id AND ds.user_id = dt.user_id AND ds.revoked_at IS NULL
+       ${candidate?`CROSS JOIN (SELECT $2::uuid user_id,$3::text recipient_role,$4::text target_app,
+         $5::uuid conversation_id,$6::uuid assignment_id,$7::uuid message_id) candidate`:''}
        WHERE dt.token = $1
          AND dt.user_id = $2
          AND dt.active_status = 'ACTIVE'
          AND dt.role = u.role
          AND dt.app_type = CASE u.role WHEN 'NURSE' THEN 'NURSE_APP' WHEN 'PATIENT' THEN 'PATIENT_APP' END
          AND $3::text IS NOT NULL AND u.role = $3 AND dt.role = $3
-         AND $4::text IS NOT NULL AND dt.app_type = $4`,
-      [row.device_token, row.recipient_user_id, expectedRole, expectedApp],
+         AND $4::text IS NOT NULL AND dt.app_type = $4 ${candidate?`AND ${chatEventAccess}`:''}`,
+      [row.device_token,row.recipient_user_id,expectedRole,expectedApp,...(candidate?
+        [candidate.conversation_id,candidate.assignment_id,candidate.message_id]:[])],
     )).rowCount;
     if (!row.device_token || !deviceCount) {
-      await finish("status='ABANDONED'");
+      await finish(chat?"status='ABANDONED',last_error_code='CHAT_ACCESS_ENDED'":"status='ABANDONED'");
       continue;
     }
 

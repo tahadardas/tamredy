@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Produce a candidate certificate outside the tested Git tree."""
+import argparse
 import hashlib
 import json
 import re
@@ -18,6 +19,11 @@ STATUS = {"success": "PASSED", "failure": "FAILED", "cancelled": "CANCELLED", "s
 VERSION = "3.1.0-rc.7"
 BRANCH = "feature/tamreedy-rc7-final-software-acceptance"
 BASE = "0bfcb31d448615cee6baad492084f56afd1c0f6f"
+PROFILES = {
+    "rc7": (VERSION, BRANCH, BASE),
+    "rc8": ("3.1.0-rc.8", "feature/tamreedy-rc8-engineering-acceptance",
+            "cb5925c5c2f7fb19f0eb3388bdfe4f33b0078780"),
+}
 
 
 def json_read(path):
@@ -32,13 +38,20 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def generate(directory, output, tested_source, workflow_needs, run_id, run_attempt):
+def generate(directory, output, tested_source, workflow_needs, run_id, run_attempt, profile="rc7"):
+    version, branch, base = PROFILES[profile]
+    jobs = {**JOBS, "performance": f"load-{profile}.json"}
+
+    def matching(job, filename):
+        location = directory / f"{profile}-{job}-{run_attempt}" if profile == "rc8" else directory
+        return list(location.rglob(filename))
+
     if not re.fullmatch(r"[a-f0-9]{40}", tested_source):
         raise ValueError("Invalid source commit")
     matched = {}
     seen = {}
-    for job, filename in JOBS.items():
-        matches = list(directory.rglob(filename))
+    for job, filename in jobs.items():
+        matches = matching(job, filename)
         seen[job] = STATUS.get(workflow_needs.get(job, {}).get("result"), "NOT_RUN")
         if len(matches) != 1:
             if seen[job] == "PASSED":
@@ -48,8 +61,8 @@ def generate(directory, output, tested_source, workflow_needs, run_id, run_attem
 
     package = json_read(matched.get("release-package", Path("__missing__")))
     package_matches = (
-        package.get("sourceCommit") == tested_source and package.get("releaseVersion") == VERSION
-        and package.get("targetBranch") == BRANCH and package.get("auditedBaseCommit") == BASE
+        package.get("sourceCommit") == tested_source and package.get("releaseVersion") == version
+        and package.get("targetBranch") == branch and package.get("auditedBaseCommit") == base
     )
     if not package_matches and seen["release-package"] == "PASSED":
         seen["release-package"] = "FAILED"
@@ -58,7 +71,7 @@ def generate(directory, output, tested_source, workflow_needs, run_id, run_attem
             seen[job] = "FAILED"
 
     perf = json_read(matched.get("performance", Path("__missing__")))
-    socket_paths = list(directory.rglob("socket-load-500.json"))
+    socket_paths = matching("performance", "socket-load-500.json")
     socket = json_read(socket_paths[0]) if len(socket_paths) == 1 else {}
     if (perf.get("status") != "PASS" or perf.get("sourceCommit") != tested_source or
             socket.get("sourceCommit") != tested_source or socket.get("status") != "PASS" or
@@ -90,12 +103,12 @@ def generate(directory, output, tested_source, workflow_needs, run_id, run_attem
 
     proof = {job: {"result": seen[job], "artifactFile": path.name, "sha256": checksum(path)}
              for job, path in matched.items()}
-    for job in JOBS:
+    for job in jobs:
         proof.setdefault(job, {"result": seen[job]})
     accepted = all(result == "PASSED" for result in seen.values())
     manifest = {
         **(package if package_matches else {}),
-        "sourceCommit": tested_source, "auditedBaseCommit": BASE, "targetBranch": BRANCH, "releaseVersion": VERSION,
+        "sourceCommit": tested_source, "auditedBaseCommit": base, "targetBranch": branch, "releaseVersion": version,
         "backendTestResults": proof["backend"],
         "flutterTestResults": proof["flutter"],
         "performanceResults": {
@@ -124,5 +137,14 @@ def generate(directory, output, tested_source, workflow_needs, run_id, run_attem
 
 
 if __name__ == "__main__":
-    evidence, destination, source, needs, run, attempt = sys.argv[1:]
-    sys.exit(0 if generate(Path(evidence), Path(destination), source, json.loads(needs), int(run), int(attempt)) else 1)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("source")
+    parser.add_argument("needs", type=json.loads)
+    parser.add_argument("run", type=int)
+    parser.add_argument("attempt", type=int)
+    parser.add_argument("--profile", choices=PROFILES, default="rc7")
+    args = parser.parse_args()
+    sys.exit(0 if generate(args.evidence, args.destination, args.source, args.needs,
+                           args.run, args.attempt, args.profile) else 1)

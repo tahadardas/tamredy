@@ -70,7 +70,8 @@ test('assignment chat isolation, sender replays, and committed notification enve
   await release(a);
   assert.equal((await one('SELECT status FROM conversations WHERE id=$1',[first])).status,'CLOSED');
   assert.equal(await gateway.canAccessEntity(nurseA,'chat.message',firstEvent.payload),false);
-  await assert.rejects(chat.sendMessage(nurseA,first,{content:'المحادثة مغلقة'}),{status:403});
+  await assert.rejects(chat.sendMessage(nurseA,first,{content:'المحادثة مغلقة'}),{status:409,response:{code:'CONVERSATION_CLOSED'}});
+  assert.equal((await chat.getSnapshot(nurseA,first)).conversation.can_send,false);
   const b=await assign(profileB);
   const second=(await chat.getOrCreateVisitConversation(request,nurseB)).id;
   assert.notEqual(second,first);
@@ -81,6 +82,7 @@ test('assignment chat isolation, sender replays, and committed notification enve
   assert.equal(await gateway.canAccessEntity(nurseB,'chat.message',secondEvent),true);
   assert.equal(await gateway.canAccessEntity(nurseA,'chat.message',secondEvent),false);
   assert.equal(await gateway.canAccessEntity(nurseB,'chat.message',{...secondEvent,assignmentId:a}),false);
+  assert.equal(await gateway.canAccessEntity(nurseB,'chat.message',{...secondEvent,targetApp:'PATIENT_APP'}),false);
   assert.deepEqual((await chat.listUserConversations(nurseA)).map(c=>c.id),[first]);
   assert.deepEqual((await chat.listUserConversations(nurseB)).map(c=>c.id),[second]);
   assert.deepEqual(new Set((await chat.getMessages(nurseA,first)).map(message=>message.content)),
@@ -89,6 +91,13 @@ test('assignment chat isolation, sender replays, and committed notification enve
   await assert.rejects(chat.getMessages(nurseB,first),{status:403});
   await assert.rejects(chat.markRead(patient,first,secondMessage.id),{status:404});
   assert.deepEqual(await chat.getMessages(patient,first,50,secondMessage.id),[]);
+  await db.query("UPDATE chat_messages SET created_at='2026-01-03T11:00:00.123456Z' WHERE id=$1",[secondMessage.id]);
+  await chat.markRead(nurseB,second,secondMessage.id);
+  const receipts = await chat.getMessages(patient,second);
+  assert.equal(receipts[0].is_read,true);
+  const cursor=await one(`SELECT to_char(last_read_at AT TIME ZONE 'UTC','US') AS micros
+    FROM conversation_members WHERE conversation_id=$1 AND user_id=$2`,[second,nurseB]);
+  assert.equal(cursor.micros,'123456');
 
   const unrelated=await requestId('ASSIGNED');
   await assert.rejects(db.query(`

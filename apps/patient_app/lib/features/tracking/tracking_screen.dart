@@ -198,6 +198,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                             builder: (_) => VisitChatScreen(
                               session: widget.session,
                               requestId: widget.requestId,
+                              assignmentId: widget.session.requests.requestById(widget.requestId)?.assignmentId,
                               peerName: _store.nurseName ?? 'الممرض المعتمد',
                             ),
                           ),

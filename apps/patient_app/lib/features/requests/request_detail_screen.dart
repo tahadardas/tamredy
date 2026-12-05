@@ -280,6 +280,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                       builder: (_) => VisitChatScreen(
                         session: widget.session,
                         requestId: req.id,
+                        assignmentId: req.assignmentId,
                         peerName: req.nurseName ?? 'الممرض المعتمد',
                       ),
                     ),

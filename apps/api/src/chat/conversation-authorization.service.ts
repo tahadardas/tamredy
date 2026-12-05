@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
+import { allowedChatEventIndexes } from '../../../../packages/backend-policy/chat-event-authorization.mjs';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { DbService } from '../db/db.service.js';
 import type { RecipientRole } from '../notifications/notification-routing.js';
@@ -7,6 +8,8 @@ export type ConversationOperation = 'READ'|'SEND'|'MARK_READ'|'UPLOAD'|'DOWNLOAD
 
 interface ConversationAccess {
   id: string;
+  status: 'ACTIVE'|'CLOSED'|'ARCHIVED';
+  can_send: boolean;
   type: 'VISIT'|'SUPPORT'|'CARE_PLAN';
   request_id: string|null;
   assignment_id: string|null;
@@ -41,7 +44,10 @@ export class ConversationAuthorizationService {
     const activeOnly = operation==='SEND' || operation==='UPLOAD' || operation==='REALTIME_DELIVERY';
     const delivery = operation==='REALTIME_DELIVERY';
     return (await query.query<ConversationAccess>(`
-      SELECT c.id,c.type,c.request_id,c.assignment_id,coalesce(cm.role,'SUPPORT') AS role,u.role AS account_role
+      SELECT c.id,c.type,c.status,c.request_id,c.assignment_id,coalesce(cm.role,'SUPPORT') AS role,u.role AS account_role,
+        c.status='ACTIVE' AND (c.type<>'VISIT' OR coalesce(
+          a.status IN ('ACTIVE','RESERVED') AND r.status IN ('SCHEDULED','ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','ESCALATED'),
+          false)) AS can_send
       FROM conversations c
       JOIN users u ON u.id=$1 AND u.status='ACTIVE'
       LEFT JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=u.id
@@ -69,6 +75,10 @@ export class ConversationAuthorizationService {
   async assertAllowed(userId: string, conversationId: string, operation: ConversationOperation,
     query: ChatQuery = this.db, supportStaff = false): Promise<ConversationAccess> {
     const [access] = await this.allowedConversations(userId,operation,{conversationId,supportStaff},query);
+    if (!access && (operation==='SEND' || operation==='UPLOAD') &&
+        (await this.allowedConversations(userId,'READ',{conversationId,supportStaff},query)).length) {
+      throw new ConflictException({code:'CONVERSATION_CLOSED'});
+    }
     if (!access) throw new ForbiddenException({code:'NOT_CONVERSATION_MEMBER'});
     return access;
   }
@@ -76,5 +86,9 @@ export class ConversationAuthorizationService {
   async canDeliver(userId: string, conversationId: string, assignmentId: string|null): Promise<boolean> {
     const [access] = await this.allowedConversations(userId,'REALTIME_DELIVERY',{conversationId,assignmentId});
     return !!access;
+  }
+
+  async canDeliverEvent(payload: Parameters<typeof allowedChatEventIndexes>[1][number]): Promise<boolean> {
+    return (await allowedChatEventIndexes(this.db,[payload])).has(0);
   }
 }

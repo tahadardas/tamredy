@@ -46,6 +46,7 @@ class AeroChatView extends StatefulWidget {
   final VoidCallback? onPickAttachment;
   final bool chatAttachmentsEnabled;
   final bool isSending;
+  final bool readOnly;
 
   const AeroChatView({
     super.key,
@@ -59,6 +60,7 @@ class AeroChatView extends StatefulWidget {
     this.onPickAttachment,
     this.chatAttachmentsEnabled = false,
     this.isSending = false,
+    this.readOnly = false,
   });
 
   @override
@@ -77,6 +79,7 @@ class _AeroChatViewState extends State<AeroChatView> {
   }
 
   void _handleSend() {
+    if (widget.readOnly) return;
     final text = _textController.text.trim();
     if (text.isEmpty) return;
     widget.onSendMessage(text);
@@ -170,7 +173,7 @@ class _AeroChatViewState extends State<AeroChatView> {
                     itemBuilder: (context, index) => _buildMessageBubble(widget.messages[index], tc),
                   ),
           ),
-          Container(
+          if (!widget.readOnly) Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: tc.surface,
