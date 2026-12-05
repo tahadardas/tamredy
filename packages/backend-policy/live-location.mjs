@@ -46,6 +46,40 @@ function fromPostgres(row) {
     sessionId:row.session_id,source:'postgres',locationSource:row.location_source,payloadDigest:row.payload_digest};
 }
 
+/** Decode only a complete committed identity. The caller checks session ownership and freshness. */
+export function decodeAcceptedLocation(row) {
+  if (!row || !uuid.test(row.accepted_session_id??'') ||
+      !/^[0-9a-f]{64}$/.test(row.accepted_payload_digest??'')) return null;
+  const fields=['accepted_latitude','accepted_longitude','accepted_accuracy_m',
+    'accepted_captured_at','accepted_received_at','accepted_sequence_number','accepted_location_source'];
+  if (fields.some(field=>row[field]==null)) return null;
+  const fix={
+    latitude:Number(row.accepted_latitude),longitude:Number(row.accepted_longitude),
+    accuracyMeters:Number(row.accepted_accuracy_m),capturedAt:new Date(row.accepted_captured_at),
+    recordedAt:new Date(row.accepted_received_at),sequenceNumber:Number(row.accepted_sequence_number),
+    sessionId:row.accepted_session_id,source:'postgres',locationSource:row.accepted_location_source,
+    payloadDigest:row.accepted_payload_digest,
+  };
+  if (!Number.isFinite(fix.latitude) || Math.abs(fix.latitude)>90 ||
+      !Number.isFinite(fix.longitude) || Math.abs(fix.longitude)>180 ||
+      !Number.isFinite(fix.accuracyMeters) || fix.accuracyMeters<0 ||
+      !Number.isFinite(fix.capturedAt.getTime()) || !Number.isFinite(fix.recordedAt.getTime()) ||
+      !Number.isSafeInteger(fix.sequenceNumber) || fix.sequenceNumber<1) return null;
+  return fix;
+}
+
+export function sameAcceptedLocation(candidate,accepted) {
+  return sameLocationIdentity(candidate,accepted) && candidate.latitude===accepted.latitude &&
+    candidate.longitude===accepted.longitude && candidate.accuracyMeters===accepted.accuracyMeters &&
+    candidate.locationSource===accepted.locationSource && candidate.recordedAt.getTime()===accepted.recordedAt.getTime();
+}
+
+export function liveLocationTtlMs(env=process.env) {
+  const ttl=Number(env.LIVE_LOCATION_TTL_SECONDS??150)*1000;
+  if (!Number.isSafeInteger(ttl) || ttl<=0) throw new Error('INVALID_LIVE_LOCATION_TTL_SECONDS');
+  return ttl;
+}
+
 async function redisLocations(redis,nurseIds) {
   if (!redis) throw new Error('LIVE_LOCATION_REDIS_NOT_CONFIGURED');
   if (nurseIds.length===1) return [decodeRedisLocation(await redis.hgetall(`live:location:${nurseIds[0]}`))];
@@ -85,8 +119,10 @@ export async function readLiveLocations({nurseIds,redis,db,redisEnabled,allowPos
   const {rows}=await db.query(`SELECT n.id AS nurse_id,ST_Y(l.location::geometry) AS latitude,
     ST_X(l.location::geometry) AS longitude,l.accuracy_m,l.recorded_at,l.received_at,l.captured_at,
     l.sequence_number,l.session_id,l.location_source,l.payload_digest,l.reconciliation_required,
-    l.accepted_session_id,l.accepted_sequence_number,l.accepted_captured_at,l.accepted_payload_digest,
+    l.accepted_session_id,l.accepted_sequence_number,l.accepted_captured_at,l.accepted_received_at,
+    l.accepted_payload_digest,l.accepted_latitude,l.accepted_longitude,l.accepted_accuracy_m,l.accepted_location_source,
     current_session.id IS NOT NULL AS durable_session_valid,
+    accepted_session.id IS NOT NULL AS accepted_session_valid,
     cache_session.id IS NOT NULL AS cached_session_valid,
     requested.position
     FROM unnest($1::uuid[],$2::uuid[]) WITH ORDINALITY AS requested(nurse_id,cache_session_id,position)
@@ -94,22 +130,23 @@ export async function readLiveLocations({nurseIds,redis,db,redisEnabled,allowPos
     LEFT JOIN nurse_locations l ON l.nurse_id=n.id
     LEFT JOIN device_sessions current_session ON current_session.id=l.session_id
       AND current_session.user_id=n.user_id AND current_session.revoked_at IS NULL
+    LEFT JOIN device_sessions accepted_session ON accepted_session.id=l.accepted_session_id
+      AND accepted_session.user_id=n.user_id AND accepted_session.revoked_at IS NULL
     LEFT JOIN device_sessions cache_session ON cache_session.id=requested.cache_session_id
       AND cache_session.user_id=n.user_id AND cache_session.revoked_at IS NULL`,[ids,sessions]);
 
   for (const row of rows) {
-    const durable=fromPostgres(row);
-    const authority=row.accepted_session_id ? {sessionId:row.accepted_session_id,
-      sequenceNumber:Number(row.accepted_sequence_number),capturedAt:new Date(row.accepted_captured_at),
-      payloadDigest:row.accepted_payload_digest} : null;
+    const authority=row.accepted_session_id!=null;
+    const accepted=row.accepted_session_valid ? decodeAcceptedLocation(row) : null;
+    const durable=row.durable_session_valid ? fromPostgres(row) : null;
     const cacheFix=row.cached_session_valid ? cached[Number(row.position)-1] : null;
-    const authorizedCache=authority ? sameLocationIdentity(cacheFix,authority) : cacheFix?.ingestionVersion!=='2';
-    const candidate=authorizedCache ? cacheFix : null;
-    const authorizedDurable=row.durable_session_valid && (!authority || sameLocationIdentity(durable,authority));
-    const durableWins=candidate && durable && !sameLocationIdentity(durable,candidate) && !isNewerLocation(candidate,durable);
-    const selected=postgresOnly || row.reconciliation_required || durableWins
-      ? (postgresOnly || allowPostgresFallback) && authorizedDurable ? durable : null
-      : candidate;
+    const exactCache=authority ? sameAcceptedLocation(cacheFix,accepted) : cacheFix?.ingestionVersion!=='2';
+    const candidate=exactCache ? cacheFix : null;
+    const durableWins=!authority && candidate && durable &&
+      !sameLocationIdentity(durable,candidate) && !isNewerLocation(candidate,durable);
+    const fallback=authority ? accepted : durable;
+    const selected=!postgresOnly && !row.reconciliation_required && !durableWins && candidate
+      ? candidate : !redisEnabled || allowPostgresFallback ? fallback : null;
     if (selected) locations.set(row.nurse_id,selected);
   }
   return locations;

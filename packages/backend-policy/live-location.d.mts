@@ -10,6 +10,9 @@ interface LocationPipeline {
 export interface LocationRedis { hgetall(key:string):Promise<Record<string,string>>; pipeline():LocationPipeline }
 export interface LocationDb {query(sql:string,params?:unknown[]):Promise<{rows:any[]}>}
 export function decodeRedisLocation(value:Record<string,string>):SharedLocation|null;
+export function decodeAcceptedLocation(row:Record<string,unknown>|null|undefined):SharedLocation|null;
+export function sameAcceptedLocation(candidate:SharedLocation|null,accepted:SharedLocation|null):boolean;
+export function liveLocationTtlMs(env?:Record<string,string|undefined>):number;
 export function validLocation(value:LocationFix|null,maxAgeSeconds?:number,maxAccuracyMeters?:number,now?:number):boolean;
 export function locationRejection(value:LocationFix|null,maxAgeSeconds?:number,maxAccuracyMeters?:number,now?:number):
   'LOCATION_REQUIRED'|'LOCATION_STALE'|'LOCATION_INACCURATE'|null;

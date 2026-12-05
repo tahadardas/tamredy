@@ -1,3 +1,4 @@
+import { decodeAcceptedLocation } from '../../../../packages/backend-policy/live-location.mjs';
 import { gpsDigest, lockLocationAuthority, persistLocationCheckpoint } from '../../../../packages/backend-policy/location-checkpoint.mjs';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
@@ -50,12 +51,13 @@ export class LocationPersistenceService {
       `SELECT ST_Y(location::geometry) AS latitude,ST_X(location::geometry) AS longitude,
         captured_at,received_at,payload_digest,sequence_number,session_id,reconciliation_required,
         accepted_session_id,accepted_sequence_number,accepted_captured_at,accepted_received_at,
-        accepted_payload_digest,accepted_latitude,accepted_longitude
+        accepted_payload_digest,accepted_latitude,accepted_longitude,accepted_accuracy_m,accepted_location_source
       FROM nurse_locations WHERE nurse_id=$1`,
       [nurseId],
     );
     if (!result.rowCount || !result.rows[0].session_id) return null;
     const row = result.rows[0];
+    const accepted=decodeAcceptedLocation(row);
     return {
       latitude: Number(row.latitude),
       longitude: Number(row.longitude),
@@ -65,10 +67,9 @@ export class LocationPersistenceService {
       receivedAt: new Date(row.received_at),
       payloadDigest: row.payload_digest,
       reconciliationRequired: row.reconciliation_required,
-      lastAccepted:row.accepted_session_id ? {
-        sessionId:row.accepted_session_id,sequenceNumber:Number(row.accepted_sequence_number),
-        capturedAt:new Date(row.accepted_captured_at),receivedAt:new Date(row.accepted_received_at),
-        payloadDigest:row.accepted_payload_digest,latitude:Number(row.accepted_latitude),longitude:Number(row.accepted_longitude),
+      lastAccepted:accepted?.sessionId && accepted.sequenceNumber!==null ? {
+        sessionId:accepted.sessionId,sequenceNumber:accepted.sequenceNumber,capturedAt:accepted.capturedAt,
+        receivedAt:accepted.recordedAt,payloadDigest:accepted.payloadDigest,latitude:accepted.latitude,longitude:accepted.longitude,
       } : null,
     };
   }

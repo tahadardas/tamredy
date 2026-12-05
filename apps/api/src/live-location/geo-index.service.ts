@@ -2,7 +2,7 @@ import { acknowledgeCheckpoint, checkpointKey, checkpointQueue, checkpointMissin
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import type { LiveLocationUpdateDto } from './location-update.dto.js';
-import { decodeRedisLocation } from '../../../../packages/backend-policy/live-location.mjs';
+import { decodeRedisLocation, liveLocationTtlMs } from '../../../../packages/backend-policy/live-location.mjs';
 import type { PreviousLocation } from './location-validator.js';
 
 export interface RedisDetailedLocation {
@@ -68,7 +68,7 @@ return {1,ARGV[7],1}`;
 export class GeoIndexService implements OnModuleDestroy {
   private readonly redis: Redis | null;
   private readonly enabled = process.env.LIVE_LOCATION_REDIS_ENABLED === 'true';
-  private readonly ttlMs = Number(process.env.LIVE_LOCATION_TTL_SECONDS ?? 150) * 1000;
+  private readonly ttlMs = liveLocationTtlMs();
 
   constructor() {
     this.redis = this.enabled && process.env.REDIS_URL
@@ -150,7 +150,7 @@ export class GeoIndexService implements OnModuleDestroy {
       dto.speedMetersPerSecond ?? '',
       dto.heading ?? '',
       dto.assignmentId ?? '',
-      this.ttlMs,
+      Math.max(1,receivedAt.getTime()+this.ttlMs-Date.now()),
       nurseId,
       receivedAt.getTime() + this.ttlMs,
       gpsDigest(dto,capturedAt),pending,discardUncommittedDigest,
