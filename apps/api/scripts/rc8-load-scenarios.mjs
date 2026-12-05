@@ -67,7 +67,7 @@ export async function runRc8Scenarios(ctx) {
     return gps({...user,address},seq,metric);
   };
   const cancel=(requestId,user)=>http('/v1/requests/'+requestId+'/cancel',{
-    ...user,body:{reasonCode:'NO_LONGER_NEEDED',policyAcknowledged:true},
+    ...user,body:{reasonCode:'NO_LONGER_NEEDED',policyAcknowledged:true,idempotencyKey:randomUUID()},
   });
   const create=async user=>{
     const started=performance.now();

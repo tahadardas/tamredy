@@ -187,8 +187,10 @@ test('RC4 application, encrypted documents, real onboarding, operational account
   await request(visit+'/start','POST',undefined,201,token);
   const items=(await q('SELECT id,quantity FROM care_request_items WHERE request_id=$1',[order])).rows;
   for (const item of items) await request('/v1/nurse/requests/'+order+'/items/'+item.id+'/outcome','POST',
-    {status:'COMPLETED',performedQuantity:item.quantity,actualMinutes:1,note:'تم تنفيذ الإجراء الاصطناعي'},201,token);
-  await request('/v1/visits/'+order+'/clinical-notes','POST',{clinicalNotes:'ملاحظات زيارة اصطناعية موثقة'},201,token);
+    {assignmentId:accepted.assignmentId,operationId:randomUUID(),status:'COMPLETED',
+      performedQuantity:item.quantity,actualMinutes:1,note:'تم تنفيذ الإجراء الاصطناعي'},201,token);
+  await request('/v1/visits/'+order+'/clinical-notes','POST',{assignmentId:accepted.assignmentId,
+    operationId:randomUUID(),expectedVersion:0,clinicalNotes:'ملاحظات زيارة اصطناعية موثقة'},201,token);
   const completed=await request(visit+'/complete','POST',undefined,201,token);
   assert.equal(completed.status,'COMPLETED');
   const nurseState=(await q('SELECT availability_intent,work_status FROM nurses WHERE id=$1',[nurse])).rows[0];
