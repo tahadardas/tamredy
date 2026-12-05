@@ -132,6 +132,9 @@ export class GeoIndexService implements OnModuleDestroy {
       if (this.enabled) throw new Error('LIVE_LOCATION_REDIS_NOT_CONFIGURED');
       return {code:0,receivedAt,pending:'',checkpointQueued:false};
     }
+    const expiresAt=receivedAt.getTime()+this.ttlMs;
+    const remainingTtl=expiresAt-Date.now();
+    if (remainingTtl<=0) throw new Error('LIVE_LOCATION_CACHE_WINDOW_EXPIRED');
     const pending=JSON.stringify({dto,capturedAt,receivedAt,requiresCommittedIdentity:true});
     const result = await this.redis.eval(
       UPDATE_SCRIPT,
@@ -150,9 +153,9 @@ export class GeoIndexService implements OnModuleDestroy {
       dto.speedMetersPerSecond ?? '',
       dto.heading ?? '',
       dto.assignmentId ?? '',
-      Math.max(1,receivedAt.getTime()+this.ttlMs-Date.now()),
+      remainingTtl,
       nurseId,
-      receivedAt.getTime() + this.ttlMs,
+      expiresAt,
       gpsDigest(dto,capturedAt),pending,discardUncommittedDigest,
     );
     const [code,at,queued]=result as [number,string|number,number|undefined];

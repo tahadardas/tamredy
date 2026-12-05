@@ -277,12 +277,13 @@ export async function runRc8Scenarios(ctx) {
       rounds++;
       await delay(800);
     } while (performance.now()-started<30000);
+    const durationMs=performance.now()-started;
     await until(async()=>{
       const {rows:[state]}=await observer.query(`SELECT
         (SELECT count(*)::int FROM dispatch_jobs WHERE next_run_at<=now()) AS dispatch,
         (SELECT count(*)::int FROM outbox_events WHERE realtime_published_at IS NULL OR push_published_at IS NULL) AS outbox`);
-      return state.dispatch===0&&state.outbox===0;
-    },'Dispatch or outbox backlog did not drain after sustained traffic',15000);
+      return state.dispatch===0&&state.outbox===0&&await redis.zcard('live:checkpoint:due:v1')===0;
+    },'Dispatch, outbox, or GPS checkpoint backlog did not drain after sustained traffic',45000);
     const final=metrics();
     const after=process.memoryUsage();
     const workerAfter=await workerResourceSamples(workers);
@@ -290,7 +291,6 @@ export async function runRc8Scenarios(ctx) {
       key=>[key,{max:Math.max(...queueSamples.map(sample=>sample[key])),last:queueSamples.at(-1)[key]}],
     ));
     const cpuDelta=process.cpuUsage(cpu);
-    const durationMs=performance.now()-started;
     return {rounds,creates,durationMs,queueSamples:queueSamples.length,queues:summaries,backlogDrained:true,
       databasePoolWait:histogramDelta(readHistogram(initial,'database_pool_wait'),readHistogram(final,'database_pool_wait')),
       apiObservedQueries:histogramDelta(readHistogram(initial,'database_query_duration'),readHistogram(final,'database_query_duration')),

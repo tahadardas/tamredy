@@ -41,6 +41,7 @@ export function openLiveSocket(base, identity, report, onEvent) {
   let closed=false;
   let failConnection;
   const eventIds=new Set();
+  const scopedEvents=new Set(['request.assigned','offer.created','offer.closed','offer.expired','tracking.updated','chat.message','payment.invoice_adjusted']);
   const ready=new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(new Error('Socket authentication timed out')),12_000);
     failConnection=reason=>{clearTimeout(timer);reject(new Error(reason));};
@@ -59,8 +60,8 @@ export function openLiveSocket(base, identity, report, onEvent) {
             clearTimeout(timer);
             resolve();
           } else if(event==='connection.rejected') failConnection('Gateway rejected a valid fixture session');
-          else if(payload?.recipientUserId) {
-            if(payload.recipientUserId!==identity.userId ||
+          else if(payload?.recipientUserId||scopedEvents.has(event)) {
+            if(payload?.recipientUserId!==identity.userId ||
                 payload.recipientRole!==identity.role || payload.targetApp!==identity.appType) {
               report.crossAccountViolations++;
               return;
