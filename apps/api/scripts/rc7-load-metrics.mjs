@@ -99,10 +99,12 @@ export function openLiveSocket(base, identity, report, onEvent) {
   }};
 }
 
+export const loadThresholds=Object.freeze({
+  read:300,create:500,accept:300,realtimeDelivery:1000,firstOffer:1000,allInitiallyEligibleOffers:2000,
+});
+
 export function evaluate(scenarios, errors, sockets, testProvider) {
-  const thresholds={
-    read:300,create:500,accept:300,realtimeDelivery:1000,firstOffer:1000,allInitiallyEligibleOffers:2000,
-  };
+  const thresholds=loadThresholds;
   const breaches=[];
   for(const scenario of scenarios) {
     for(const [metric,threshold] of Object.entries(thresholds)) {
