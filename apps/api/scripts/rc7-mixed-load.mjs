@@ -42,9 +42,7 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
   const testProvider={kind:'Synthetic FCM HTTP responses in worker process; no Firebase device delivery was exercised',
     expected:1500,observed:0};
   const fixtures={patients:50,nurses:30,sockets:500};
-  // RC9 ships four dispatch lanes per worker inside the unchanged pool budget; earlier releases measured two.
-  const pools={apiMax:20,workerMax:10,observerMax:4,apiReplicas:2,workers:2,
-    dispatchLanesPerWorker:release==='rc7'||release==='rc8'?2:4};
+  const pools={apiMax:20,workerMax:10,observerMax:4,apiReplicas:2,workers:2,dispatchLanesPerWorker:2};
   let stage='startup';
   let failure=null;
   let measurement;

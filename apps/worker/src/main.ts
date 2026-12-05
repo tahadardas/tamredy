@@ -27,7 +27,7 @@ const dbUrl = process.env.DATABASE_URL;
 if (!dbUrl) throw new Error('DATABASE_URL required');
 
 const workerPoolMax=dispatchInteger('DATABASE_POOL_MAX',10,2,100);
-const dispatchConcurrency=dispatchInteger('DISPATCH_CONCURRENCY',4,1,8);
+const dispatchConcurrency=dispatchInteger('DISPATCH_CONCURRENCY',2,1,8);
 const dispatchIdlePollMs=dispatchInteger('DISPATCH_IDLE_POLL_MS',250,25,5000);
 const dispatchReconcileSeconds=dispatchInteger('DISPATCH_RECONCILE_SECONDS',3,1,5);
 const realtimeBatchSize=dispatchInteger('OUTBOX_REALTIME_BATCH_SIZE',defaultBatchSize.realtime,1,maximumBatchSize.realtime);
