@@ -4,7 +4,7 @@ source "$(dirname -- "$0")/common.sh"
 mode=${1:-source}
 [[ $mode == source || $mode == prebuilt ]] || fail 'Usage: deploy.sh source|prebuilt'
 : "${BACKUP_DIR:?Set BACKUP_DIR to a new restricted backup directory}"
-[[ ${CONFIRM_MAINTENANCE_WINDOW:-} == tamreedy-rc8 ]] || fail 'Set CONFIRM_MAINTENANCE_WINDOW=tamreedy-rc8 after arranging a maintenance window.'
+[[ ${CONFIRM_MAINTENANCE_WINDOW:-} == tamreedy-rc9 ]] || fail 'Set CONFIRM_MAINTENANCE_WINDOW=tamreedy-rc9 after arranging a maintenance window.'
 bash "$script_dir/preflight.sh"
 load_images
 use_current_mounts

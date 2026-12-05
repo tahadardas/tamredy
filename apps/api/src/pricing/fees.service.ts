@@ -11,13 +11,15 @@ export class FeesService {
   async row(q: Q) { return (await q.query('SELECT * FROM pricing_settings WHERE id=1')).rows[0]; }
 
   async snapshot(q: Q): Promise<FeeSettings> {
-    const s = await this.row(q);
-    const hol = (await q.query(`SELECT to_char(day,'YYYY-MM-DD') AS d FROM holidays WHERE active AND day BETWEEN current_date-1 AND current_date+400`)).rows;
+    // Settings and the holiday calendar travel in one round trip.
+    const s = (await q.query(`SELECT p.*, ARRAY(SELECT to_char(day,'YYYY-MM-DD') FROM holidays
+      WHERE active AND day BETWEEN current_date-1 AND current_date+400) AS holiday_days
+      FROM pricing_settings p WHERE p.id=1`)).rows[0];
     return {
       tz: s.tz, distanceEnabled: s.distance_enabled, freeKm: Number(s.free_km), perKm: Number(s.per_km), maxDistanceFee: Number(s.max_distance_fee),
       nightEnabled: s.night_enabled, nightStart: s.night_start, nightEnd: s.night_end, nightPercent: Number(s.night_percent),
       holidayEnabled: s.holiday_enabled, holidayPercent: Number(s.holiday_percent), weekendDays: (s.weekend_days ?? []).map(Number),
-      holidays: hol.map(h => h.d), stackSurcharges: s.stack_surcharges, taxEnabled: s.tax_enabled, taxPercent: Number(s.tax_percent), taxLabel: s.tax_label,
+      holidays: s.holiday_days, stackSurcharges: s.stack_surcharges, taxEnabled: s.tax_enabled, taxPercent: Number(s.tax_percent), taxLabel: s.tax_label,
     };
   }
 

@@ -1,6 +1,8 @@
 import { reconcileLocationFences } from './location-reconciliation.js';
 import { flushLocationCheckpoints } from './location-checkpoints.js';
-import { closeLocationReader } from './live-location.js';
+import { closeLocationReader, warmLocationReader, whenReady } from './live-location.js';
+import { logFailure } from './diagnostics.js';
+import { Wakeup, type WakeChannel } from './wakeup.js';
 import { randomUUID } from 'node:crypto';
 import { missingMigrations } from '../../../packages/backend-policy/schema.mjs';
 import { featureCapabilities, RELEASE_VERSION, runtimeConfigFingerprint } from '../../../packages/backend-policy/capabilities.mjs';
@@ -11,7 +13,7 @@ import Redis from 'ioredis';
 import 'dotenv/config';
 import { FcmClient, loadServiceAccount, pushDeliverBatch, retryPendingPushes } from './push.js';
 import { notifyDelayedDepartures } from './departure-reminders.js';
-import { deliverOutbox, publishRealtimeEvents } from './outbox.js';
+import { deliverOutbox, publishRealtimeEvents, defaultBatchSize, maximumBatchSize } from './outbox.js';
 import { runSafetyRetention } from './safety-retention.js';
 import { routeSafetyCase } from './safety-routing.js';
 import { runSafetyCheckin } from './safety-checkins.js';
@@ -28,6 +30,8 @@ const workerPoolMax=dispatchInteger('DATABASE_POOL_MAX',10,2,100);
 const dispatchConcurrency=dispatchInteger('DISPATCH_CONCURRENCY',2,1,8);
 const dispatchIdlePollMs=dispatchInteger('DISPATCH_IDLE_POLL_MS',250,25,5000);
 const dispatchReconcileSeconds=dispatchInteger('DISPATCH_RECONCILE_SECONDS',3,1,5);
+const realtimeBatchSize=dispatchInteger('OUTBOX_REALTIME_BATCH_SIZE',defaultBatchSize.realtime,1,maximumBatchSize.realtime);
+const pushBatchSize=dispatchInteger('OUTBOX_PUSH_BATCH_SIZE',defaultBatchSize.push,1,maximumBatchSize.push);
 if (dispatchConcurrency>=workerPoolMax) throw new Error('DISPATCH_EXCEEDS_WORKER_POOL_BUDGET');
 
 const pool = new pg.Pool({
@@ -40,12 +44,6 @@ const pool = new pg.Pool({
 const features = featureCapabilities();
 const redis = (features.realtimeEnabled || features.liveLocationRedisEnabled) && process.env.REDIS_URL ? new Redis(process.env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 1, commandTimeout: 2000, retryStrategy: (times) => Math.min(times * 500, 5000) }) : undefined;
 
-function logFailure(job: string,error: unknown) {
-  const candidate = typeof error==='object' && error!==null && 'code' in error ? error.code : null;
-  const code = typeof candidate==='string' && /^[A-Z0-9_]{1,40}$/.test(candidate)
-    ? candidate : 'WORKER_OPERATION_FAILED';
-  console.error(JSON.stringify({service:'tamreedy-worker',event:'job.failed',job,code}));
-}
 pool.on('error',error=>logFailure('database',error));
 redis?.on('error',error=>logFailure('redis',error));
 
@@ -77,7 +75,7 @@ const fcm = sa ? new FcmClient(sa, undefined, ok => observeLoop('push', ok)) : u
 let lastRealtimeProbe = 0;
 async function flushRealtimeOutbox(): Promise<boolean> {
   if (!redis) throw Object.assign(new Error('Redis not configured'), {code:'REDIS_CONFIGURATION_REQUIRED'});
-  const worked = await deliverOutbox(pool, 'realtime', events => publishRealtimeEvents(pool, redis, events));
+  const worked = await deliverOutbox(pool, 'realtime', events => publishRealtimeEvents(pool, redis, events), realtimeBatchSize);
   if (worked || Date.now() - lastRealtimeProbe >= 5000) {
     // Pub/Sub can acknowledge a publish while no API replica is listening.
     const subscriberCounts = await redis.pubsub('NUMSUB', 'tamreedy:events');
@@ -97,7 +95,7 @@ async function flushPushOutbox(): Promise<boolean> {
     if (stats.sent || stats.failed) {
       console.info(`[Push Batch] FCM accepted: ${stats.sent}; failed or missing token: ${stats.failed}; pruned: ${stats.pruned}.`);
     }
-  });
+  }, pushBatchSize);
 }
 
 async function runWorker(): Promise<void> {
@@ -155,6 +153,12 @@ async function runWorker(): Promise<void> {
        operational('realtime'), loopState.realtime.success, loopState.realtime.error,
        loopState.dispatch.success, loopState.dispatch.error]);
   }
+  // Commands are not queued offline, so the first loop iteration must not race the Redis handshake.
+  if (redis) await whenReady(redis, 3000);
+  await warmLocationReader();
+  // Dedicated LISTEN connection: one per process, in addition to DATABASE_POOL_MAX.
+  const wakeup = Wakeup.forDatabase(dbUrl!, error => logFailure('wakeupListener', error));
+  await wakeup.start();
   await heartbeat();
   console.info(JSON.stringify({
     service:'tamreedy-worker',event:'worker.started',realtimeConfigured:!!redis,pushConfigured:!!fcm,
@@ -175,12 +179,15 @@ async function runWorker(): Promise<void> {
   let lastDepartureCheck = 0;
   let lastVoiceCleanup = 0;
 
-  process.on('SIGINT', () => { stopping = true; });
-  process.on('SIGTERM', () => { stopping = true; });
+  const shutdown = () => { stopping = true; void wakeup.stop(); };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 
-  async function poll(name: string, run: () => Promise<boolean>, channel?: LoopName, idleMs = 500): Promise<void> {
+  async function poll(name: string, run: () => Promise<boolean>, channel?: LoopName, idleMs = 500,
+    wake?: WakeChannel): Promise<void> {
     while (!stopping) {
-      let delay = idleMs;
+      // Sampled before the queue is inspected, so a commit during the inspection still wakes the wait.
+      const seen = wake ? wakeup.generation(wake) : 0;
       try {
         const worked = await run();
         if (channel === 'dispatch') observeLoop(channel, true);
@@ -188,9 +195,13 @@ async function runWorker(): Promise<void> {
       } catch (error) {
         if (channel) observeLoop(channel, false);
         logFailure(name,error);
-        delay = 1500;
+        // Back off after a failure; wake-up hints must not turn a fault into a hot loop.
+        if (!stopping) await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
       }
-      if (!stopping) await new Promise(resolve => setTimeout(resolve, delay));
+      if (stopping) break;
+      if (wake) await wakeup.waitForChange(wake, seen, idleMs);
+      else await new Promise(resolve => setTimeout(resolve, idleMs));
     }
   }
 
@@ -229,9 +240,9 @@ async function runWorker(): Promise<void> {
     ...(process.env.GUARDIAN_CHECKINS_ENABLED === 'true' ? [poll('Safety Check-ins', () => runSafetyCheckin(pool))] : []),
     ...(features.guardianRoutingEnabled ? [poll('Safety Case Routing', () => routeSafetyCase(pool))] : []),
     ...(nightPolicyEnabled() ? [poll('Night Safety Offers', () => closeNightIneligibleOffers(pool))] : []),
-    ...dispatchLanes.map((_,index)=>poll(`Dispatch-${index+1}`,()=>dispatchLane(index),undefined,dispatchIdlePollMs)),
-    ...(features.realtimeEnabled ? [poll('Realtime', flushRealtimeOutbox, 'realtime')] : []),
-    ...(fcm ? [poll('Push', flushPushOutbox, 'push')] : []),
+    ...dispatchLanes.map((_,index)=>poll(`Dispatch-${index+1}`,()=>dispatchLane(index),undefined,dispatchIdlePollMs,'dispatch')),
+    ...(features.realtimeEnabled ? [poll('Realtime', flushRealtimeOutbox, 'realtime', 500, 'outbox')] : []),
+    ...(fcm ? [poll('Push', flushPushOutbox, 'push', 500, 'outbox')] : []),
     ...(features.liveLocationRedisEnabled && redis
       ? [poll('Location Checkpoints',()=>flushLocationCheckpoints(pool,redis),undefined,1000),
         poll('Location Reconciliation',()=>reconcileLocationFences(pool,redis),undefined,1000)] : []),
@@ -245,6 +256,7 @@ async function runWorker(): Promise<void> {
     }, undefined, 2500),
     poll('Background Jobs', runBackgroundJobs),
   ]);
+  await wakeup.stop();
   await pool.query('DELETE FROM worker_heartbeats WHERE worker_id=$1', [workerId]);
   await redis?.quit();
   await closeLocationReader();

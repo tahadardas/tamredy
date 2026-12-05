@@ -108,7 +108,8 @@ export const requiredMigrations = Object.freeze([
   "113_rc7_visit_clinical_note_assignment.sql",
   "114_rc8_clinical_execution_identity.sql",
   "115_rc8_billing_travel_evidence.sql",
-  "116_rc8_accepted_location_recovery.sql"
+  "116_rc8_accepted_location_recovery.sql",
+  "117_rc9_worker_wakeup.sql"
 ]);
 export function missingMigrations(applied) {
   const names = new Set(applied);

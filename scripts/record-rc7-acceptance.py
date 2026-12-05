@@ -21,6 +21,8 @@ BRANCH = "feature/tamreedy-rc7-final-software-acceptance"
 BASE = "0bfcb31d448615cee6baad492084f56afd1c0f6f"
 PROFILES = {
     "rc7": (VERSION, BRANCH, BASE),
+    "rc9": ("3.1.0-rc.9", "feature/tamreedy-rc9-final-production",
+            "3ff69e5ea436e97115b0568fcf9efee0bb879716"),
     "rc8": ("3.1.0-rc.8", "feature/tamreedy-rc8-engineering-acceptance",
             "cb5925c5c2f7fb19f0eb3388bdfe4f33b0078780"),
 }
@@ -43,7 +45,7 @@ def generate(directory, output, tested_source, workflow_needs, run_id, run_attem
     jobs = {**JOBS, "performance": f"load-{profile}.json"}
 
     def matching(job, filename):
-        location = directory / f"{profile}-{job}-{run_attempt}" if profile == "rc8" else directory
+        location = directory / f"{profile}-{job}-{run_attempt}" if profile != "rc7" else directory
         return list(location.rglob(filename))
 
     if not re.fullmatch(r"[a-f0-9]{40}", tested_source):

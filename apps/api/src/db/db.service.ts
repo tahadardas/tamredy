@@ -1,5 +1,6 @@
 import { OperationalMetricsService } from '../observability/operational-metrics.service.js';
 import { Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
+import { perfStage } from '../../../../packages/backend-policy/perf-trace.mjs';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 const connectionFailureCodes = new Set(['57P01','57P02','57P03','ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT']);
@@ -73,6 +74,7 @@ export class DbService implements OnModuleDestroy {
       throw error;
     } finally {
       this.metrics?.observe('database_pool_wait',performance.now()-started);
+      perfStage('api.db_pool_acquire',performance.now()-started);
     }
   }
 

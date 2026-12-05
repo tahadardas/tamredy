@@ -1,6 +1,8 @@
 import { collectDispatchCandidates, diagnoseExclusions } from './dispatch-candidates.ts';
 import type pg from 'pg';
 import { runOpenSearch } from './open-dispatch.ts';
+import { locationContext, locationContextColumns } from './live-location.ts';
+import { perfStage } from '../../../packages/backend-policy/perf-trace.mjs';
 import { featureCapabilities } from '../../../packages/backend-policy/capabilities.mjs';
 
 const defaultWaves = [
@@ -29,15 +31,19 @@ async function loadWaves(c: pg.PoolClient) {
 export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger('DISPATCH_RECONCILE_SECONDS',3,1,5)): Promise<boolean> {
   const c = await pool.connect();
   try {
+    const claimed = performance.now();
     await c.query('BEGIN');
+    // Location columns are only read when the live-location reader will use them.
+    const features = featureCapabilities();
+    const location = features.liveLocationRedisEnabled ? `, ${locationContextColumns('cr')}` : '';
     const due = await c.query(`
       SELECT j.request_id, cr.status, cr.requester_user_id, cr.search_expires_at,
-        cr.clinical_approval_status
+        cr.clinical_approval_status${location}
       FROM dispatch_jobs j JOIN care_requests cr ON cr.id = j.request_id
       WHERE j.next_run_at <= now() AND ($1::boolean OR cr.search_expires_at IS NULL)
       ORDER BY j.next_run_at, j.request_id LIMIT 1
       FOR UPDATE OF cr SKIP LOCKED
-    `,[featureCapabilities().openDispatchEnabled]);
+    `,[features.openDispatchEnabled]);
 
     if (!due.rowCount) {
       await c.query('COMMIT');
@@ -47,7 +53,8 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     const request = due.rows[0];
     const { request_id: requestId } = request;
     const job = await c.query(
-      `SELECT next_wave,wave_radius_m,wave_deadline_at,wave_deadline_at<=clock_timestamp() AS ended
+      `SELECT next_wave,wave_radius_m,wave_deadline_at,wave_deadline_at<=clock_timestamp() AS ended,
+        CASE WHEN wave_started_at IS NULL THEN extract(epoch FROM clock_timestamp()-next_run_at)*1000 END AS claim_lag_ms
         FROM dispatch_jobs WHERE request_id=$1 AND next_run_at<=clock_timestamp()`,
       [requestId],
     );
@@ -56,6 +63,7 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
       return false;
     }
     const current=job.rows[0];
+    if (current.claim_lag_ms != null) perfStage('worker.dispatch_claim_lag', Number(current.claim_lag_ms));
     const wave:number=current.next_wave+(current.ended?1:0);
 
     if (request.status !== 'OFFERING' || !['NOT_REQUIRED','APPROVED'].includes(request.clinical_approval_status)) {
@@ -124,10 +132,14 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
       ? current : (await c.query(`UPDATE dispatch_jobs SET next_wave=$2,wave_started_at=statement_timestamp(),
         wave_deadline_at=statement_timestamp()+$3::integer*interval '1 second',wave_radius_m=$4
         WHERE request_id=$1 RETURNING wave_radius_m,wave_deadline_at`,[requestId,wave,cfg.seconds,cfg.radius])).rows[0];
-    const snapshot=await collectDispatchCandidates(c,requestId,activeWave.wave_radius_m);
+    const snapshot=await collectDispatchCandidates(c,requestId,activeWave.wave_radius_m,
+      location ? locationContext(requestId,activeWave.wave_radius_m,request) : undefined);
     const diag = diagnoseExclusions(snapshot);
-    const eligible = snapshot.filter(candidate => !candidate.reasons.length);
-    const recipients = eligible.filter(candidate => !candidate.alreadyOffered).map(candidate => candidate.nurseId);
+    // Newly eligible nurses only; offers sent earlier in this generation are counted separately.
+    const eligible = snapshot.filter(candidate => !candidate.alreadyOffered && !candidate.reasons.length);
+    const recipients = eligible.map(candidate => candidate.nurseId);
+    const previouslyOffered = snapshot.filter(candidate => candidate.alreadyOffered).length;
+    const insertStarted = performance.now();
     const candidateOffers = await c.query(`
       WITH inserted AS (
         INSERT INTO request_offers(request_id,nurse_id,wave_no,expires_at,search_generation)
@@ -157,6 +169,7 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     `, [requestId,wave,activeWave.wave_deadline_at,recipients]);
 
     const emittedCount = candidateOffers.rows[0]?.emitted_count ?? 0;
+    perfStage('worker.offer_insert', performance.now() - insertStarted);
 
     // 3. Record diagnostic audit entry
     await c.query(`
@@ -165,7 +178,7 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
       ) VALUES($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
     `, [requestId, wave, activeWave.wave_radius_m, eligible.length, emittedCount, JSON.stringify(diag.reasons), JSON.stringify(diag.excludedNurses)]);
 
-    console.log(`[Dispatch] Request ${requestId} Wave ${wave}/${waveConfig.length} (r: ${activeWave.wave_radius_m}m): ${emittedCount} offers created. Excluded reasons: ${JSON.stringify(diag.reasons)}`);
+    console.log(`[Dispatch] Request ${requestId} Wave ${wave}/${waveConfig.length} (r: ${activeWave.wave_radius_m}m): ${emittedCount} offers created, ${previouslyOffered} already offered. Excluded reasons: ${JSON.stringify(diag.reasons)}`);
 
     // 4. Advance dispatch job schedule for next wave
     await c.query(`
@@ -176,6 +189,7 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
     `,[requestId,reconcileSeconds]);
 
     await c.query('COMMIT');
+    if (emittedCount) perfStage('worker.dispatch_transaction', performance.now() - claimed);
     return true;
   } catch (e) {
     await c.query('ROLLBACK');

@@ -29,6 +29,19 @@ export async function saveSchedule(client: PoolClient, requestId: string, appoin
   [requestId, appointment, schedulePolicy.leadMinutes]);
 }
 
+/** Every service keeps its own guardian rules; the first denial in selection order wins. */
+export async function verifyScheduledSafetyForServices(client: PoolClient, serviceIds: string[], appointment: Date) {
+  if (process.env.GUARDIAN_NIGHT_POLICY_ENABLED !== 'true') return;
+  const result = await client.query<{ reason: string }>(`SELECT checked.reason FROM (
+      SELECT s.position, coalesce(
+        guardian_schedule_denial(s.id,$2::timestamptz),
+        guardian_schedule_denial(s.id,$2::timestamptz-$3::integer*interval '1 minute')) AS reason
+      FROM unnest($1::uuid[]) WITH ORDINALITY AS s(id,position)
+    ) checked WHERE checked.reason IS NOT NULL ORDER BY checked.position LIMIT 1`,
+  [serviceIds,appointment,schedulePolicy.leadMinutes]);
+  if (result.rows[0]?.reason) conflict(result.rows[0].reason);
+}
+
 export async function verifyScheduledSafety(client: PoolClient, serviceId: string, appointment: Date) {
   if (process.env.GUARDIAN_NIGHT_POLICY_ENABLED !== 'true') return;
   const result = await client.query<{ reason: string | null }>(`SELECT coalesce(

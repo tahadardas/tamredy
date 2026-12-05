@@ -285,6 +285,7 @@ export class FcmClient {
 
 export interface OutboxEvent {
   id: string | number;
+  aggregate_id?: string;
   event_type: string;
   created_at?: string;
   payload: {

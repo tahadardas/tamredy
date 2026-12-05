@@ -1,4 +1,5 @@
 import { ModuleRef } from '@nestjs/core';
+import { coalesce } from './coalesce.js';
 import { buildNotificationPayload, type RecipientRole } from '../notifications/notification-routing.js';
 import { isPrivateEventEnvelope, validHighFrequencyEvent, type PrivateEventEnvelope } from './private-event.js';
 import { HttpException, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
@@ -6,7 +7,7 @@ import { RateLimitException, RateLimitPolicyService } from '../rate-limit/rate-l
 import { ConnectedSocket, MessageBody, OnGatewayConnection, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
 import { Redis } from 'ioredis';
-import { RequestIdentityService, type VerifiedIdentity } from '../auth/request-identity.service.js';
+import { identityUuid, RequestIdentityService, type VerifiedIdentity } from '../auth/request-identity.service.js';
 import { SocketSessionAuthorizationService, appForRole } from './socket-session-authorization.service.js';
 import { trustedClientIp } from '../rate-limit/trusted-client-ip.js';
 import { DbService } from '../db/db.service.js';
@@ -244,6 +245,9 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
         typeof payload.assignmentId==='string'?payload.assignmentId:null);
     }
     if (typeof payload.requestId !== 'string') return true;
+    if (type.startsWith('offer.') && identityUuid.test(payload.requestId) && identityUuid.test(userId)) {
+      return this.offerAccess({userId,requestId:payload.requestId});
+    }
     // Published marketplace notices only identify a browsable request; protected
     // clinical and financial contents always require participant access.
     const publicListing = ['marketplace.request.published','marketplace.request.updated','marketplace.recovery.alert'].includes(type);
@@ -254,5 +258,19 @@ export class LiveGateway implements OnModuleInit, OnModuleDestroy, OnGatewayConn
       OR ($3::boolean AND EXISTS(SELECT 1 FROM nurses n WHERE n.user_id=$2)))`, [payload.requestId,userId,publicListing,type.startsWith('offer.'),type.startsWith('marketplace.')]);
     return !!result.rowCount;
   }
+  /** Offer bursts: the participant-or-offered rule of canAccessEntity evaluated for a whole turn at once. */
+  private readonly offerAccess=coalesce(async (keys:{userId:string;requestId:string}[])=>{
+    const result=await this.db.query<{position:string}>(`SELECT wanted.position
+      FROM unnest($1::uuid[],$2::uuid[]) WITH ORDINALITY AS wanted(request_id,user_id,position)
+      JOIN care_requests r ON r.id=wanted.request_id
+      WHERE r.requester_user_id=wanted.user_id
+        OR EXISTS(SELECT 1 FROM request_assignments a JOIN nurses n ON n.id=a.nurse_id
+          WHERE a.request_id=r.id AND n.user_id=wanted.user_id)
+        OR EXISTS(SELECT 1 FROM request_offers o JOIN nurses n ON n.id=o.nurse_id
+          WHERE o.request_id=r.id AND n.user_id=wanted.user_id)`,
+      [keys.map(key=>key.requestId),keys.map(key=>key.userId)]);
+    const allowed=new Set(result.rows.map(row=>Number(row.position)));
+    return keys.map((_,index)=>allowed.has(index+1));
+  });
   async onModuleDestroy() { await Promise.all([this.subscriber?.quit(),this.publisher?.quit()]); }
 }

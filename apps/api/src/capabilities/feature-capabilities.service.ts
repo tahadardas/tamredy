@@ -29,8 +29,10 @@ export class FeatureCapabilitiesService {
     if (code) throw new ServiceUnavailableException({code});
   }
 
-  async assertAccepting(client: PoolClient): Promise<void> {
-    const orders = ordersState((await client.query("SELECT value FROM app_settings WHERE key='orders'")).rows[0]?.value);
+  /** `loaded` is a value the caller already read inside the same transaction. */
+  async assertAccepting(client: PoolClient, loaded?: { value: unknown }): Promise<void> {
+    const orders = ordersState(loaded ? loaded.value as Parameters<typeof ordersState>[0]
+      : (await client.query("SELECT value FROM app_settings WHERE key='orders'")).rows[0]?.value);
     if (orders.status !== 'available') throw new ServiceUnavailableException({code:'ORDERS_SETTINGS_UNAVAILABLE'});
     if (!orders.accepting) throw new ServiceUnavailableException({code:'ORDERS_PAUSED', message:orders.pausedMessage});
   }

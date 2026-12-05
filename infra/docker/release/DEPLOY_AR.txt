@@ -1,4 +1,6 @@
-تحديث خادم تمريضي 3.1 RC7
+تحديث خادم تمريضي 3.1 RC9
+
+الترحيل 117 يضيف مشغّلات إيقاظ للـWorker فقط ولا يغيّر أي بيانات. يفتح كل Worker اتصال PostgreSQL إضافيًا مخصصًا للاستماع فوق DATABASE_POOL_MAX، فاحسبه ضمن max_connections. يمكن ضبط OUTBOX_REALTIME_BATCH_SIZE (الافتراضي 100، الأقصى 250) وOUTBOX_PUSH_BATCH_SIZE (الافتراضي 20، الأقصى 100). تأكد من إعداد النسخ الاحتياطي الدوري قبل الإطلاق.
 
 1. ارفع الملفات tamreedy-server.tar.gz وRELEASE_MANIFEST.json وSHA256SUMS.txt إلى مجلد نقل خاص، مثل /srv/tamreedy-transfer. ارفع server-images/tamreedy-images-linux.tar.gz فقط إذا كان متاحًا في البيان ويطابق معمارية خادمك. ملف ZIP بديل لنقل المصدر، ويستخدم الإجراء أدناه نسخة tar.gz المعتمدة للتحقق من الاستخراج.
 
@@ -7,19 +9,19 @@
 export TRANSFER_DIR=/srv/tamreedy-transfer
 export CURRENT_ROOT=/srv/tamreedy-current
 export CURRENT_ENV="$CURRENT_ROOT/infra/docker/.env"
-export BACKUP_DIR="/srv/tamreedy-backups/rc8-$(date -u +%Y%m%dT%H%M%SZ)"
+export BACKUP_DIR="/srv/tamreedy-backups/rc9-$(date -u +%Y%m%dT%H%M%SZ)"
 cd "$TRANSFER_DIR"
 awk '$2=="tamreedy-server.tar.gz" || $2=="RELEASE_MANIFEST.json"' SHA256SUMS.txt | sha256sum --strict -c -
-mkdir /srv/tamreedy-rc8
-tar -xzf tamreedy-server.tar.gz -C /srv/tamreedy-rc8
-cd /srv/tamreedy-rc8
+mkdir /srv/tamreedy-rc9
+tar -xzf tamreedy-server.tar.gz -C /srv/tamreedy-rc9
+cd /srv/tamreedy-rc9
 bash infra/docker/release/preflight.sh
 
 إذا كانت الإعدادات الحالية تعتمد Compose Override عيّن CURRENT_OVERRIDE إلى مساره المطلق. عند وجود مسارات مخصصة لشهادات TURN أو Firebase، عيّن TURN_TLS_DIR وFCM_SERVICE_ACCOUNT_HOST_FILE للمسارات المطلقة الحالية. يمكن تحديد CURRENT_MANIFEST لمسار بيان الإصدار الحالي عند وجوده خارج المجلد الحالي.
 
 3. رتّب نافذة الصيانة، وأوقف قبول الطلبات الجديدة عبر لوحة الإدارة الحالية وانتظر انتهاء الطلبات القائمة. السكربت يوقف خدمات التطبيق ويأخذ نسخة PostgreSQL ونسخة الملفات المشفرة قبل الترحيل. اجعل مجلد النسخ الاحتياطي متاحًا للمالك المخول فقط. استخدم BACKUP_ENV=true إذا احتجت نسخة محمية من ملف البيئة، واحفظ المفتاح الحالي منفصلًا في مخزن الأسرار. فحص قراءة النسخة لا يثبت الاستعادة.
 
-export CONFIRM_MAINTENANCE_WINDOW=tamreedy-rc8
+export CONFIRM_MAINTENANCE_WINDOW=tamreedy-rc9
 bash infra/docker/release/deploy.sh source
 bash infra/docker/release/verify.sh
 

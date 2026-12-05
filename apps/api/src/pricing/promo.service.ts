@@ -16,7 +16,7 @@ export class PromoService {
   private async limits(q: Q) { return (await q.query('SELECT promo_attempts_per_hour,promo_max_orders_30d FROM pricing_settings WHERE id=1')).rows[0]; }
 
   /** Throws a PROMO_* error when the code cannot be used by this user for this service. */
-  async check(q: Q, p: PromoRow, userId: string, serviceId: string, basePrice: number, opts: { ignoreUsage?: boolean } = {}): Promise<void> {
+  async check(q: Q, p: PromoRow, userId: string, serviceId: string, basePrice: number, opts: { ignoreUsage?: boolean; limits?: () => Promise<{ promo_max_orders_30d: unknown }> } = {}): Promise<void> {
     const now = Date.now();
     if (p.only_user_id && p.only_user_id !== userId) fail('PROMO_NOT_FOUND'); // personal (referral) codes belong to one user
     if (!p.active) fail('PROMO_INACTIVE');
@@ -25,7 +25,7 @@ export class PromoService {
     if (p.service_ids && !p.service_ids.includes(serviceId)) fail('PROMO_NOT_FOR_SERVICE');
     if (Number(p.min_amount) > basePrice) fail('PROMO_MIN_AMOUNT');
     if (opts.ignoreUsage) return;
-    const cap = Number((await this.limits(q)).promo_max_orders_30d);
+    const cap = Number((await (opts.limits?.() ?? this.limits(q))).promo_max_orders_30d);
     if (cap > 0) {
       const used = (await q.query(`SELECT count(*)::int AS n FROM care_requests WHERE requester_user_id=$1 AND promo_id IS NOT NULL AND status NOT IN ('CANCELLED','UNFULFILLED') AND created_at>now()-interval '30 days'`, [userId])).rows[0].n;
       if (used >= cap) fail('PROMO_LIMIT_REACHED');
@@ -55,8 +55,11 @@ export class PromoService {
       }
     }
     const claimed = (await q.query(`SELECT p.* FROM promo_claims k JOIN promo_codes p ON p.id=k.promo_id WHERE k.user_id=$1 AND p.active ORDER BY k.claimed_at LIMIT 5`, [userId])).rows;
+    // The administrator limits are read once per resolution; usage counts stay live for every candidate.
+    let loaded: Promise<{ promo_max_orders_30d: unknown }> | undefined;
+    const limits = () => loaded ??= this.limits(q);
     for (const p of claimed) {
-      try { await this.check(q, p, userId, serviceId, basePrice); return p; } catch { /* try the next claimed code */ }
+      try { await this.check(q, p, userId, serviceId, basePrice, { limits }); return p; } catch { /* try the next claimed code */ }
     }
     return null;
   }

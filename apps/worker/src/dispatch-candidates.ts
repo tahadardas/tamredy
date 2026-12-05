@@ -1,16 +1,24 @@
 import type pg from 'pg';
-import { dispatchLocations } from './live-location.ts';
+import { dispatchLocations, type LocationContext } from './live-location.ts';
+import { perfStage } from '../../../packages/backend-policy/perf-trace.mjs';
 import { nightPolicyEnabled } from './night-safety.ts';
 
 interface Candidate {
   nurseId: string;
   reasons: string[];
   alreadyOffered: boolean;
+  classification: 'ALREADY_OFFERED' | 'CHEAP_FILTER_REJECTED' | 'NEW_CANDIDATE';
 }
 
-/** Resolve each geographically bounded candidate once, under the caller's request lock. */
-export async function collectDispatchCandidates(client: pg.PoolClient, requestId: string, radiusMeters: number): Promise<Candidate[]> {
-  const locations = await dispatchLocations(client, requestId, radiusMeters);
+/**
+ * Resolve each geographically bounded candidate once, under the caller's request lock.
+ * A nurse already offered in this search generation cannot receive another offer, so the central
+ * eligibility function is only spent on nurses who still could. Acceptance rechecks it regardless.
+ */
+export async function collectDispatchCandidates(client: pg.PoolClient, requestId: string, radiusMeters: number,
+  context?: LocationContext): Promise<Candidate[]> {
+  const started = performance.now();
+  const locations = await dispatchLocations(client, requestId, radiusMeters, context);
   const result = await client.query<Candidate>(`
     WITH request AS MATERIALIZED (
       SELECT r.*, statement_timestamp() AS service_start,
@@ -24,23 +32,35 @@ export async function collectDispatchCandidates(client: pg.PoolClient, requestId
       UNION ALL
       SELECT (item->>'nurseId')::uuid AS nurse_id, item AS snapshot, 'GPS' AS location_source
       FROM jsonb_array_elements($3::jsonb) AS entries(item)
+    ), screened AS MATERIALIZED (
+      SELECT n.id AS nurse_id, g.snapshot, o.nurse_id IS NOT NULL AS offered,
+        CASE WHEN o.nurse_id IS NOT NULL THEN NULL
+          WHEN u.status<>'ACTIVE' THEN 'NURSE_ACCOUNT_INACTIVE'
+          WHEN NOT n.verified THEN 'NURSE_NOT_VERIFIED'
+          WHEN n.availability_intent<>'AVAILABLE' OR n.work_status<>'AVAILABLE' THEN 'NURSE_NOT_AVAILABLE'
+          WHEN n.last_heartbeat_at IS NULL OR n.last_heartbeat_at<req.service_start
+              -coalesce(req.search_max_heartbeat_seconds,120)*interval '1 second' THEN 'HEARTBEAT_STALE'
+          WHEN g.location_source IS DISTINCT FROM 'GPS' THEN 'LOCATION_REQUIRED'
+        END AS rejected
+      FROM geographic g JOIN nurses n ON n.id=g.nurse_id JOIN users u ON u.id=n.user_id
+      CROSS JOIN request req
+      LEFT JOIN request_offers o ON o.request_id=req.id AND o.nurse_id=n.id
+        AND o.search_generation=coalesce(req.search_started_at,'-infinity'::timestamptz)
     ), reputation AS MATERIALIZED (
-      SELECT commission_global_mean() AS mean WHERE EXISTS (SELECT 1 FROM geographic)
+      SELECT commission_global_mean() AS mean
+      WHERE EXISTS (SELECT 1 FROM screened WHERE NOT offered AND rejected IS NULL)
     )
-    SELECT n.id AS "nurseId", EXISTS(SELECT 1 FROM request_offers o
-        WHERE o.nurse_id=n.id AND o.request_id=req.id
-          AND o.search_generation=coalesce(req.search_started_at,'-infinity'::timestamptz)) AS "alreadyOffered",
-      CASE WHEN u.status<>'ACTIVE' THEN ARRAY['NURSE_ACCOUNT_INACTIVE']
-        WHEN NOT n.verified THEN ARRAY['NURSE_NOT_VERIFIED']
-        WHEN n.availability_intent<>'AVAILABLE' OR n.work_status<>'AVAILABLE' THEN ARRAY['NURSE_NOT_AVAILABLE']
-        WHEN n.last_heartbeat_at IS NULL OR n.last_heartbeat_at<req.service_start
-            -coalesce(req.search_max_heartbeat_seconds,120)*interval '1 second' THEN ARRAY['HEARTBEAT_STALE']
-        WHEN g.location_source IS DISTINCT FROM 'GPS' THEN ARRAY['LOCATION_REQUIRED']
-        ELSE nurse_eligibility_reasons_with_mean(n.id,req.id,'OFFER',req.service_start,req.service_end,g.snapshot,$2,$4,reputation.mean)
+    SELECT s.nurse_id AS "nurseId", s.offered AS "alreadyOffered",
+      CASE WHEN s.offered THEN 'ALREADY_OFFERED'
+        WHEN s.rejected IS NOT NULL THEN 'CHEAP_FILTER_REJECTED' ELSE 'NEW_CANDIDATE' END AS classification,
+      CASE WHEN s.offered THEN ARRAY[]::text[]
+        WHEN s.rejected IS NOT NULL THEN ARRAY[s.rejected]
+        ELSE nurse_eligibility_reasons_with_mean(s.nurse_id,req.id,'OFFER',req.service_start,req.service_end,
+          s.snapshot,$2,$4,(SELECT mean FROM reputation))
       END AS reasons
-    FROM geographic g JOIN nurses n ON n.id=g.nurse_id JOIN users u ON u.id=n.user_id
-    CROSS JOIN request req CROSS JOIN reputation
-    ORDER BY n.id`, [requestId, radiusMeters, locations === null ? null : JSON.stringify(locations), nightPolicyEnabled()]);
+    FROM screened s CROSS JOIN request req
+    ORDER BY s.nurse_id`, [requestId, radiusMeters, locations === null ? null : JSON.stringify(locations), nightPolicyEnabled()]);
+  perfStage('worker.candidate_selection', performance.now() - started);
   return result.rows;
 }
 

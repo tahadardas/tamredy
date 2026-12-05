@@ -99,7 +99,10 @@ export class PricingCompositionService {
 
     const serviceIds = [...mergedItems.keys()];
     const servicesRes = await q.query(
-      `SELECT * FROM services WHERE id = ANY($1::uuid[]) AND active = true AND dispatch_approved = true`,
+      `SELECT id, code, title_ar, price_amount, currency_code, commission_bps, included_minutes, block_minutes,
+         block_price, expected_minutes, rounding_step, requires_prescription, requires_clinical_review,
+         required_skills, risk_classification
+       FROM services WHERE id = ANY($1::uuid[]) AND active = true AND dispatch_approved = true`,
       [serviceIds],
     );
     if (servicesRes.rowCount !== serviceIds.length) {
@@ -172,13 +175,9 @@ export class PricingCompositionService {
     const autoDiscount = promo ? null : await this.autos.pick(q, input.patientUserId);
     const activeDiscount = promo ? toRule(promo) : autoDiscount;
     const est = estimateV2(combinedPricingRule, activeDiscount, feeSnapshot);
-
+    const undiscounted = estimateV2(combinedPricingRule, null, feeSnapshot);
     const promoCodeApplied = promo?.code ?? autoDiscount?.label ?? null;
-    const discountAmount = Math.max(0, est.expected - (estimateV2(combinedPricingRule, null, feeSnapshot).expected));
-    const expectedSavings = Math.max(
-      0,
-      estimateV2(combinedPricingRule, null, feeSnapshot).expected - est.expected,
-    );
+    const expectedSavings = Math.max(0, undiscounted.expected - est.expected);
 
     return {
       canonicalItems,
@@ -197,7 +196,7 @@ export class PricingCompositionService {
         ...est,
         promoCode: promoCodeApplied,
         autoDiscount: autoDiscount ? autoDiscount.kind : null,
-        discount: Math.max(0, expectedSavings),
+        discount: expectedSavings,
       },
       clinicalRequirements: {
         requiresPrescription,

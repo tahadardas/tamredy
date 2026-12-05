@@ -27,7 +27,8 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
   const {default:pg}=await import('pg');
   const {default:Redis}=await import('ioredis');
   const {default:jwt}=await import('jsonwebtoken');
-  if (release==='rc8') assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),certifiedSource);
+  const certified=release!=='rc7';
+  if (certified) assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),certifiedSource);
   const outDir='deploy/'+release+'-validation';
   const storage=await mkdtemp(join(tmpdir(),'tamreedy-'+release+'-load-'));
   const jwtSecret=randomBytes(48).toString('hex');
@@ -62,6 +63,7 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
     OPEN_MARKETPLACE_ENABLED:'true',SCHEDULED_VISITS_ENABLED:'true',GUARDIAN_NIGHT_POLICY_ENABLED:'false',
     FCM_SERVICE_ACCOUNT_FILE:'',WALLET_PROVIDER_ENABLED:'false',ACCOUNTING_CURRENCY_CODE:'SYP_NEW',
     DISPATCH_CONCURRENCY:String(pools.dispatchLanesPerWorker),DISPATCH_IDLE_POLL_MS:'250',
+    ...(certified&&release!=='rc8'?{TAMREEDY_PERF_TRACE:'true'}:{}),
   };
   Object.assign(process.env,environment);
 
@@ -157,12 +159,32 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
     child.stdout.on('data',data=>{
       if(data.toString().includes('"event":"worker.started"')) ready=true;
     });
-    child.stderr.on('data',data=>{
-      // Keep diagnostics scoped to fixed error codes without copying SQL or fixture account metadata.
-      for(const item of data.toString().matchAll(/"code":"([A-Z_0-9]{1,60})"/g)) {
-        if(workerErrorCodes.length<200) workerErrorCodes.push(item[1]);
-      }
-    });
+    const workerIndex=workers.length;
+    // Whole JSON lines only: a record may be split across chunks. Raw output is never retained.
+    const lines=consume=>{
+      let buffered='';
+      return data=>{
+        buffered+=data.toString();
+        const complete=buffered.split('\n');
+        buffered=complete.pop().slice(-4096);
+        for(const line of complete) {
+          if(!line.startsWith('{')) continue;
+          try { consume(JSON.parse(line)); } catch { /* not a structured record */ }
+        }
+      };
+    };
+    const safe=value=>typeof value==='string'&&/^[A-Za-z0-9_.-]{1,60}$/.test(value)?value:null;
+    const record=entry=>{
+      if(entry.event==='perf.stage') recordStage(entry.stage,entry.ms);
+      if(entry.event!=='job.failed') return;
+      if(workerErrorCodes.length<200) workerErrorCodes.push(safe(entry.code)??'UNCLASSIFIED');
+      if(workerFailures.length<200) workerFailures.push({workerIndex,
+        job:typeof entry.job==='string'?entry.job.replace(/[^A-Za-z0-9 _.-]/g,'').slice(0,60):null,
+        code:safe(entry.code),errorType:safe(entry.errorType),category:safe(entry.category),
+        scenario:stage,timestamp:new Date().toISOString(),expectedFaultInjection:false});
+    };
+    child.stdout.on('data',lines(record));
+    child.stderr.on('data',lines(record));
     workers.push(child);
     return until(()=>{
       if(failed||child.exitCode!==null) throw new Error('Worker exited before it became ready');
@@ -171,6 +193,14 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
   }
 
   const workerErrorCodes=[];
+  const workerFailures=[];
+  const stageSamples=new Map();
+  function recordStage(name,ms) {
+    if(typeof name!=='string'||!/^[a-z_.]{1,60}$/.test(name)||!Number.isFinite(ms)) return;
+    const samples=stageSamples.get(name)??[];
+    if(samples.length<100_000) samples.push(ms);
+    stageSamples.set(name,samples);
+  }
   let adminToken;
   const nurseAdminTokens=[];
   const records=new Map();
@@ -218,6 +248,8 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
     assert.equal(Number((await redis.pubsub('NUMSUB','tamreedy:events'))[1]),0,'The isolated Redis must have no active application subscribers');
     topology.postgres=(await observer.query('SELECT version()')).rows[0].version;
     topology.redis=(await redis.info('server')).match(/redis_version:([^\r\n]+)/)?.[1]??null;
+    const {setPerfSink}=await import('../../../packages/backend-policy/perf-trace.mjs');
+    setPerfSink(recordStage);
     const {AppModule}=await import('../dist/app.module.js');
     const {AuthService,hashPassword}=await import('../dist/auth/auth.service.js');
     const {DbService}=await import('../dist/db/db.service.js');
@@ -362,11 +394,17 @@ export async function runMixedLoad({release='rc7',runScenarios,evaluateScenarios
   } catch(error) {
     failure??=error instanceof Error?error.message:'Unknown failure';
   } finally {
+    // Any unclassified worker failure rejects the run from RC9 on, even when every latency target held.
+    const operationalFailures=workerFailures.filter(item=>!item.expectedFaultInjection);
+    const workerGate=certified&&release!=='rc8'&&operationalFailures.length>0;
+    if(workerGate) failure??='Unexpected worker failures were recorded';
     const status=failure?'FAILED':measurement?.status??'FAILED';
     const report={sourceCommit:certifiedSource,scope:'Loopback synthetic fixtures; API, PostgreSQL, Redis, actual worker and authenticated Socket.IO',
       environment:topology,status,stage,failure,scenarios,httpErrors,
       unexpected429:httpErrors.filter(item=>item.httpStatus===429).length,testProvider,workerErrorCodes,
-      ...(release==='rc8'?{expectedResponses}:{}),
+      ...(certified?{expectedResponses,workerFailures,
+        stageTimings:Object.fromEntries([...stageSamples].sort(([a],[b])=>a.localeCompare(b))
+          .map(([name,samples])=>[name,stats(samples)]))}:{}),
       thresholds:measurement?.thresholds??null,thresholdBreaches:measurement?.breaches??[]};
     const socketEvidence={sourceCommit:certifiedSource,environment:topology,requested:fixtures.sockets,
       authenticatedPeak:socketsReport.peak,authenticatedConnections:stats(socketsReport.connections),provider:testProvider.kind,

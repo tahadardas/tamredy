@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
+import { perfStage } from '../../../../packages/backend-policy/perf-trace.mjs';
 import { DbService } from '../db/db.service.js';
 
 const { verify } = jwt;
@@ -32,7 +33,10 @@ export class RequestIdentityService {
     if (!token) throw new UnauthorizedException('AUTH_REQUIRED');
     const payload=this.verifySignedToken(token);
     await beforeDatabase?.(payload);
-    return this.authorizeVerifiedIdentity(payload,(request.url??'').startsWith('/v1/auth/'));
+    const started=performance.now();
+    const user=await this.authorizeVerifiedIdentity(payload,(request.url??'').startsWith('/v1/auth/'));
+    perfStage('api.authentication',performance.now()-started);
+    return user;
   }
 
   verifySignedToken(token:string):VerifiedIdentity {
@@ -58,6 +62,16 @@ export class RequestIdentityService {
       u.temporary_password_expires_at,ds.session_generation,ds.id AS active_session
       FROM users u LEFT JOIN device_sessions ds ON ds.user_id=u.id AND ds.id=ANY($2::uuid[]) AND ds.revoked_at IS NULL
       WHERE u.id=$1`,[userId,sessionIds])).rows;
+  }
+
+  /** Same predicate as loadIdentityRows for several recipients at once; rows are matched back by user. */
+  async loadIdentityRowsBatch(requests:{userId:string;sessionIds:string[]}[]):Promise<IdentityRow[][]> {
+    const rows=(await this.db.query<IdentityRow>(`SELECT u.id,u.role,u.status,u.must_change_password,u.auth_version,
+      u.temporary_password_expires_at,ds.session_generation,ds.id AS active_session
+      FROM users u LEFT JOIN device_sessions ds ON ds.user_id=u.id AND ds.id=ANY($2::uuid[]) AND ds.revoked_at IS NULL
+      WHERE u.id=ANY($1::uuid[])`,[[...new Set(requests.map(request=>request.userId))],
+        [...new Set(requests.flatMap(request=>request.sessionIds))]])).rows;
+    return requests.map(request=>rows.filter(row=>row.id===request.userId.toLowerCase()));
   }
 
   async authorizeVerifiedIdentity(payload:VerifiedIdentity,allowPasswordChange=false):Promise<AuthUser> {

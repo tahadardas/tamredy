@@ -1,4 +1,5 @@
 import { collectDispatchCandidates } from './dispatch-candidates.ts';
+import { locationContext, locationContextColumns } from './live-location.ts';
 import type pg from 'pg';
 import { featureCapabilities } from '../../../packages/backend-policy/capabilities.mjs';
 
@@ -40,8 +41,12 @@ export async function runOpenSearch(client: pg.PoolClient, requestId: string): P
     return;
   }
 
-  const request=(await client.query('SELECT search_radius_meters FROM care_requests WHERE id=$1',[requestId])).rows[0];
-  const snapshot = await collectDispatchCandidates(client, requestId, Number(request?.search_radius_meters ?? 10000));
+  const live = featureCapabilities().liveLocationRedisEnabled;
+  const request=(await client.query(`SELECT search_radius_meters${live ? `,${locationContextColumns('r')}` : ''}
+    FROM care_requests r WHERE r.id=$1`,[requestId])).rows[0];
+  const radius = Number(request?.search_radius_meters ?? 10000);
+  const snapshot = await collectDispatchCandidates(client, requestId, radius,
+    live && request ? locationContext(requestId, radius, request) : undefined);
   const recipients = snapshot.filter(candidate => !candidate.reasons.length && !candidate.alreadyOffered)
     .map(candidate => candidate.nurseId);
   const offers = await client.query(`

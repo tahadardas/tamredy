@@ -5,6 +5,7 @@ import { FeatureCapabilitiesService } from '../capabilities/feature-capabilities
 import { cancelRequest, cancellationClassification } from './cancellation.service.js';
 import type { CancelRequestDto } from './cancel-request.dto.js';
 import { createHash } from 'node:crypto';
+import { perfStage } from '../../../../packages/backend-policy/perf-trace.mjs';
 import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
 import { CreateRequestDto } from '../common/dto.js';
@@ -15,7 +16,7 @@ import { FeesService } from '../pricing/fees.service.js';
 import { AutoDiscountService } from '../pricing/auto-discounts.service.js';
 import { PricingCompositionService } from '../pricing/pricing-composition.service.js';
 
-import { saveSchedule, validateAppointment, verifyScheduledSafety } from '../scheduling/scheduling.js';
+import { saveSchedule, validateAppointment, verifyScheduledSafetyForServices } from '../scheduling/scheduling.js';
 import { buildNotificationPayload } from '../notifications/notification-routing.js';
 import { LiveLocationReadService, patientTrackingLocation } from '../live-location/live-location-read.service.js';
 
@@ -35,12 +36,14 @@ export class RequestsService {
     if (!key || key.length > 128) invalid('Idempotency-Key required, maximum 128 chars');
     if (!dto.nonEmergencyConfirmed) invalid('Emergency triage declaration is mandatory');
     const digest = createHash('sha256').update(JSON.stringify(dto)).digest('hex');
-    return this.db.transaction(async client => {
+    const received = performance.now();
+    const result = await this.db.transaction(async client => {
       const owner = (await client.query("SELECT status,closure_requested_at FROM users WHERE id=$1 FOR SHARE", [userId])).rows[0];
       if (owner?.status!=='ACTIVE') forbidden();
-      await client.query(`INSERT INTO request_create_keys(user_id,key,request_hash) VALUES($1,$2,$3)
-        ON CONFLICT (user_id,key) DO NOTHING`, [userId,key,digest]);
-      const k = await client.query('SELECT * FROM request_create_keys WHERE user_id=$1 AND key=$2 FOR UPDATE',[userId,key]);
+      // One statement claims or locks the key; a concurrent duplicate waits here and sees the committed row.
+      const k = await client.query(`INSERT INTO request_create_keys(user_id,key,request_hash) VALUES($1,$2,$3)
+        ON CONFLICT (user_id,key) DO UPDATE SET request_hash=request_create_keys.request_hash
+        RETURNING request_hash,request_id`, [userId,key,digest]);
       if (k.rows[0].request_hash !== digest) conflict('IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD');
       if (k.rows[0].request_id) {
         const replayed = await this.findOneWithRunner(client, userId, k.rows[0].request_id);
@@ -64,11 +67,15 @@ export class RequestsService {
       }
       const bookingMode = dto.bookingMode ?? (appointment ? 'SCHEDULED' : 'INSTANT');
       this.capabilities.assertBookingMode(bookingMode);
-      await this.capabilities.assertAccepting(client);
+      // Read inside this transaction, never cached: a paused order intake must reject immediately.
+      const settings = new Map((await client.query(`SELECT key,value FROM app_settings WHERE key=ANY($1::text[])`,
+        [['orders','dispatch']])).rows.map(row => [row.key, row.value]));
+      await this.capabilities.assertAccepting(client, { value: settings.get('orders') });
       const beneficiary = await client.query(`SELECT id FROM beneficiaries WHERE id=$1 AND owner_user_id=$2 AND consent_status='GRANTED'`,[dto.beneficiaryId,userId]);
       if (!beneficiary.rowCount) forbidden();
       const verifiedInstantLocation = verifyVisitLocation(dto,bookingMode);
 
+      const pricingStarted = performance.now();
       const composed = await this.pricingComposition.compose(client, {
         patientUserId: userId,
         items: dto.items,
@@ -78,11 +85,9 @@ export class RequestsService {
         consumePromoLock: true,
       });
 
-      if (appointment) {
-        for (const sid of composed.serviceIds) {
-          await verifyScheduledSafety(client, sid, appointment);
-        }
-      }
+      perfStage('api.request_pricing', performance.now() - pricingStarted);
+
+      if (appointment) await verifyScheduledSafetyForServices(client, composed.serviceIds, appointment);
 
       const {
         canonicalItems,
@@ -114,60 +119,75 @@ export class RequestsService {
         ? (dto.latestAcceptableArrivalAt ? new Date(dto.latestAcceptableArrivalAt) : new Date(now.getTime() + (openDurationMins + 60) * 60000))
         : null;
 
-      const areaId = (await client.query(`SELECT a.id FROM areas a
-        WHERE a.active AND a.lat IS NOT NULL AND a.lng IS NOT NULL
-        ORDER BY ST_SetSRID(ST_MakePoint($1,$2),4326)::geography
-          <-> ST_SetSRID(ST_MakePoint(a.lng,a.lat),4326)::geography
-        LIMIT 1`, [dto.longitude, dto.latitude])).rows[0]?.id ?? null;
+      const policy = settings.get('dispatch');
+      const openSearch = !isOpenMode && !needsClinicalApproval && !appointment &&
+        process.env.OPEN_DISPATCH_ENABLED === 'true' && policy?.openEnabled === true;
 
       const r = await client.query(`INSERT INTO care_requests(
         requester_user_id, beneficiary_id, service_id, location, location_source, address_text,
         status, price_amount, currency_code, commission_bps, pricing, promo_id, promo_snapshot,
         booking_mode, original_booking_mode, marketplace_status, published_at, open_expires_at,
-        latest_acceptable_arrival_at, area_id, clinical_approval_status, open_duration_minutes, original_latest_acceptable_arrival_at
+        latest_acceptable_arrival_at, area_id, clinical_approval_status, open_duration_minutes, original_latest_acceptable_arrival_at,
+        instant_location_verified_at, search_started_at, search_expires_at, search_radius_meters,
+        search_max_heartbeat_seconds, search_max_location_seconds, search_max_accuracy_meters
       )
-      VALUES($1,$2,$3,ST_SetSRID(ST_MakePoint($4,$5),4326)::geography,$6,$7,$14,$8,$9,$10,$11::jsonb,$12,$13::jsonb,$15,$15,$16,$17,$18,$19,$20,$21,$22,$19)
-      RETURNING id,status,version,price_amount,currency_code,booking_mode,open_expires_at,latest_acceptable_arrival_at`,[
+      VALUES($1,$2,$3,ST_SetSRID(ST_MakePoint($4,$5),4326)::geography,$6,$7,$14,$8,$9,$10,$11::jsonb,$12,$13::jsonb,$15,$15,$16,$17,$18,$19,
+        (SELECT a.id FROM areas a WHERE a.active AND a.lat IS NOT NULL AND a.lng IS NOT NULL
+          ORDER BY ST_SetSRID(ST_MakePoint($4,$5),4326)::geography
+            <-> ST_SetSRID(ST_MakePoint(a.lng,a.lat),4326)::geography LIMIT 1),
+        $20,$21,$19,
+        CASE WHEN $22::boolean THEN statement_timestamp() END,
+        CASE WHEN $23::boolean THEN statement_timestamp() END,
+        CASE WHEN $23::boolean THEN statement_timestamp()+$24::integer*interval '1 second' END,
+        $25::integer,$26::integer,$27::integer,$28::integer)
+      RETURNING id,version`,[
         userId,dto.beneficiaryId,primaryServiceId,dto.longitude,dto.latitude,dto.locationSource,dto.addressText,totalBasePrice,currencyCode,combinedCommissionBps,
         JSON.stringify({...combinedRule,fees:feeSnapshot}),promo?.id??null,promo?JSON.stringify(toRule(promo)):auto?JSON.stringify(auto):null, initialStatus,
         bookingMode, isOpenMode ? 'OPEN_FOR_PROPOSALS' : (appointment ? 'INITIAL' : 'SEARCHING'),
         isOpenMode && !needsClinicalApproval ? now.toISOString() : null, openExpiresAt?.toISOString() ?? null,
-        latestArrivalAt?.toISOString() ?? null, areaId, needsClinicalApproval ? 'PENDING' : 'NOT_REQUIRED', openDurationMins
+        latestArrivalAt?.toISOString() ?? null, needsClinicalApproval ? 'PENDING' : 'NOT_REQUIRED', openDurationMins,
+        verifiedInstantLocation, openSearch, openSearch ? policy.offerDurationSeconds ?? 60 : null,
+        openSearch ? policy.radiusMeters ?? 10000 : null, openSearch ? policy.maxHeartbeatAgeSeconds ?? 60 : null,
+        openSearch ? policy.maxLocationAgeSeconds ?? 120 : null, openSearch ? policy.maxLocationAccuracyMeters ?? 100 : null,
       ]);
       const request = r.rows[0];
-      if (verifiedInstantLocation) await client.query(`UPDATE care_requests SET instant_location_verified_at=statement_timestamp() WHERE id=$1`,[request.id]);
+      perfStage('api.request_inserted', performance.now() - received);
 
-      // Save care_request_items snapshot for all selected services
-      for (const it of canonicalItems) {
-        const s = it.row;
-        await client.query(`
-          INSERT INTO care_request_items(
-            request_id, service_id, quantity, unit_price, expected_minutes,
-            pricing_snapshot, clinical_requirements_snapshot
-          )
-          VALUES($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
-        `, [
-          request.id,
-          it.serviceId,
-          it.quantity,
-          it.unitPrice,
-          it.expectedMinutes,
-          JSON.stringify({
-            basePrice: s.price_amount,
-            currency: s.currency_code,
-            includedMinutes: s.included_minutes,
-            blockMinutes: s.block_minutes,
-            blockPrice: s.block_price,
-          }),
-          JSON.stringify({
-            requiresPrescription: s.requires_prescription,
-            requiresClinicalReview: s.requires_clinical_review,
-            requiredSkills: s.required_skills,
-            riskClassification: s.risk_classification,
-          }),
-        ]);
-      }
-      await client.query('UPDATE request_create_keys SET request_id=$1 WHERE user_id=$2 AND key=$3',[request.id,userId,key]);
+      // Snapshot every selected service in one statement, and bind the idempotency key with it.
+      const itemRows = canonicalItems.map(it => ({
+        service_id: it.serviceId,
+        quantity: it.quantity,
+        unit_price: it.unitPrice,
+        expected_minutes: it.expectedMinutes,
+        pricing_snapshot: {
+          basePrice: it.row.price_amount,
+          currency: it.row.currency_code,
+          includedMinutes: it.row.included_minutes,
+          blockMinutes: it.row.block_minutes,
+          blockPrice: it.row.block_price,
+        },
+        clinical_requirements_snapshot: {
+          requiresPrescription: it.row.requires_prescription,
+          requiresClinicalReview: it.row.requires_clinical_review,
+          requiredSkills: it.row.required_skills,
+          riskClassification: it.row.risk_classification,
+        },
+      }));
+      await client.query(`
+        WITH bound AS (
+          UPDATE request_create_keys SET request_id=$1 WHERE user_id=$3 AND key=$4
+        )
+        INSERT INTO care_request_items(
+          request_id, service_id, quantity, unit_price, expected_minutes,
+          pricing_snapshot, clinical_requirements_snapshot
+        )
+        SELECT $1::uuid, i.service_id, i.quantity, i.unit_price, i.expected_minutes,
+          i.pricing_snapshot, i.clinical_requirements_snapshot
+        FROM jsonb_to_recordset($2::jsonb) AS i(
+          service_id uuid, quantity integer, unit_price numeric, expected_minutes integer,
+          pricing_snapshot jsonb, clinical_requirements_snapshot jsonb
+        )
+      `, [request.id, JSON.stringify(itemRows), userId, key]);
 
       if (needsClinicalApproval) {
         await client.query(`INSERT INTO request_clinical_reviews(
@@ -202,24 +222,14 @@ export class RequestsService {
         await client.query('INSERT INTO request_events(request_id,actor_user_id,event_type) VALUES($1,$2,$3)',[request.id,userId,'marketplace.request.published']);
         await notifyMarketplaceNurses(client,request.id);
       } else if (!needsClinicalApproval) {
-        const policy = (await client.query("SELECT value FROM app_settings WHERE key='dispatch'")).rows[0]?.value;
-        if (!appointment && process.env.OPEN_DISPATCH_ENABLED === 'true' && policy?.openEnabled === true) {
-          const search = await client.query(`UPDATE care_requests SET
-            search_started_at=statement_timestamp(),
-            search_expires_at=statement_timestamp()+$2::integer*interval '1 second',
-            search_radius_meters=$3,
-            search_max_heartbeat_seconds=$4, search_max_location_seconds=$5, search_max_accuracy_meters=$6
-            WHERE id=$1 RETURNING search_started_at, search_expires_at`,
-          [request.id, policy.offerDurationSeconds ?? 60, policy.radiusMeters ?? 10000,
-            policy.maxHeartbeatAgeSeconds ?? 60, policy.maxLocationAgeSeconds ?? 120,
-            policy.maxLocationAccuracyMeters ?? 100]);
-          Object.assign(request, search.rows[0]);
-        }
         if (appointment) await saveSchedule(client, request.id, appointment);
-        else await client.query('INSERT INTO dispatch_jobs(request_id) VALUES($1)',[request.id]);
-        await client.query('INSERT INTO request_events(request_id,actor_user_id,event_type) VALUES($1,$2,$3)',[request.id,userId,'request.created']);
-        await client.query(`INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES('request.created',$1,$2::jsonb)`,[
-          request.id,
+        await client.query(`WITH job AS (
+            INSERT INTO dispatch_jobs(request_id) SELECT $1::uuid WHERE $4::boolean
+          ), event AS (
+            INSERT INTO request_events(request_id,actor_user_id,event_type) VALUES($1,$2,'request.created')
+          )
+          INSERT INTO outbox_events(event_type,aggregate_id,payload) VALUES('request.created',$1,$3::jsonb)`,[
+          request.id, userId,
           JSON.stringify(buildNotificationPayload({
             eventType: 'request.created',
             recipientUserId: userId,
@@ -228,6 +238,7 @@ export class RequestsService {
             requestId: request.id,
             entityVersion: request.version,
           })),
+          !appointment,
         ]);
       }
       const canonical = await this.findOneWithRunner(client, userId, request.id);
@@ -240,6 +251,8 @@ export class RequestsService {
         replayed: false,
       };
     });
+    perfStage('api.request_committed', performance.now() - received);
+    return result;
   }
   async findOne(userId: string, requestId: string) {
     return this.findOneWithRunner(this.db, userId, requestId);
@@ -260,7 +273,14 @@ export class RequestsService {
          WHERE evt.request_id=cr.id AND evt.event_type='visit.departure_blocked'
            AND evt.payload->>'assignmentId'=a.id::text) AS departure_review_required,
        CASE WHEN cr.status IN ('ASSIGNED','EN_ROUTE','ARRIVED','IN_SERVICE','COMPLETED') THEN u.display_name END AS nurse_name,
-       (SELECT count(*)::int FROM marketplace_proposals mp WHERE mp.request_id = cr.id AND mp.status = 'PENDING' AND mp.expires_at > now()) AS active_proposals_count
+       (SELECT count(*)::int FROM marketplace_proposals mp WHERE mp.request_id = cr.id AND mp.status = 'PENDING' AND mp.expires_at > now()) AS active_proposals_count,
+       (SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'id',cri.id,'service_id',cri.service_id,'quantity',cri.quantity,
+           'unit_price',cri.unit_price::text,'expected_minutes',cri.expected_minutes,
+           'item_status',cri.item_status,'title_ar',si.title_ar,'code',si.code,
+           'requires_prescription',si.requires_prescription) ORDER BY cri.created_at,cri.ctid),'[]'::jsonb)
+         FROM care_request_items cri JOIN services si ON si.id=cri.service_id
+         WHERE cri.request_id=cr.id) AS items
        FROM care_requests cr
        JOIN services s ON s.id = cr.service_id
        JOIN beneficiaries b ON b.id = cr.beneficiary_id
@@ -272,15 +292,7 @@ export class RequestsService {
        WHERE cr.id=$1 AND cr.requester_user_id=$2
        ORDER BY a.accepted_at DESC NULLS LAST LIMIT 1`,[requestId,userId]);
     if(!found.rowCount) missing();
-    const items = await q.query(`
-      SELECT cri.id, cri.service_id, cri.quantity, cri.unit_price, cri.expected_minutes,
-             cri.item_status, s.title_ar, s.code, s.requires_prescription
-      FROM care_request_items cri
-      JOIN services s ON s.id=cri.service_id
-      WHERE cri.request_id=$1
-      ORDER BY cri.created_at ASC
-    `, [requestId]);
-    return { ...found.rows[0], items: items.rows };
+    return found.rows[0];
   }
   async list(userId: string, page: PageArgs) {
     // One joined query for request + service + beneficiary + winning assignment.

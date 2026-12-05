@@ -9,9 +9,9 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASE_VERSION = "3.1.0-rc.8"
+RELEASE_VERSION = "3.1.0-rc.9"
 OPERATIONAL_CURRENCY = "SYP_NEW"
-RELEASE_BRANCH = "feature/tamreedy-rc8-engineering-acceptance"
+RELEASE_BRANCH = "feature/tamreedy-rc9-final-production"
 MANDATORY_JOBS = ("backend", "flutter", "docker-smoke", "performance", "release-package", "security-regression")
 
 
@@ -51,7 +51,7 @@ def verify_acceptance(manifest):
     source = manifest["sourceCommit"]
     check(isinstance(source, str) and re.fullmatch(r"[a-f0-9]{40}", source), "Invalid release source commit")
     check(manifest.get("releaseVersion") == RELEASE_VERSION and manifest.get("targetBranch") == RELEASE_BRANCH,
-          "Release is outside the RC8 acceptance track")
+          "Release is outside the RC9 acceptance track")
     check(manifest.get("softwareAcceptanceStatus") == "SOFTWARE_ACCEPTANCE_PASS",
           "Software acceptance did not pass")
     ci = manifest.get("ci", {})

@@ -1,8 +1,8 @@
 {
-  "releaseName": "Tamreedy 3.1 RC8",
-  "releaseVersion": "3.1.0-rc.8",
-  "targetBranch": "feature/tamreedy-rc8-engineering-acceptance",
-  "auditedBaseCommit": "cb5925c5c2f7fb19f0eb3388bdfe4f33b0078780",
+  "releaseName": "Tamreedy 3.1 RC9",
+  "releaseVersion": "3.1.0-rc.9",
+  "targetBranch": "feature/tamreedy-rc9-final-production",
+  "auditedBaseCommit": "3ff69e5ea436e97115b0568fcf9efee0bb879716",
   "sourceCommit": null,
   "migrationManifest": "packages/backend-policy/schema.mjs",
   "backendTestResults": "NOT_RUN",
@@ -14,5 +14,5 @@
     "External provider verification and production deployment are separate from CI software acceptance"
   ],
   "artifactSha256": {},
-  "evidenceLocation": "Download the candidate-specific rc8-acceptance artifact from the exact GitHub Actions run. Its certificate and checksums replace this repository reference."
+  "evidenceLocation": "Download the candidate-specific rc9-acceptance artifact from the exact GitHub Actions run. Its certificate and checksums replace this repository reference."
 }

@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    tags: ['tamreedy-v3.1.0-rc.8', 'v3.1.0-rc.8']
+    tags: ['tamreedy-v3.1.0-rc.9', 'v3.1.0-rc.9']
 permissions:
   contents: read
 defaults:
@@ -32,7 +32,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          branch=feature/tamreedy-rc8-engineering-acceptance
+          branch=feature/tamreedy-rc9-final-production
           source="$EVENT_SHA"
           enabled=false
           if [[ "$EVENT" == pull_request ]]; then
@@ -40,10 +40,10 @@ jobs:
               source="$PR_HEAD_SHA"
               enabled=true
             fi
-          elif [[ "$EVENT_REF" == "refs/heads/$branch" || "$EVENT_REF" == refs/tags/tamreedy-v3.1.0-rc.8 || "$EVENT_REF" == refs/tags/v3.1.0-rc.8 ]]; then
+          elif [[ "$EVENT_REF" == "refs/heads/$branch" || "$EVENT_REF" == refs/tags/tamreedy-v3.1.0-rc.9 || "$EVENT_REF" == refs/tags/v3.1.0-rc.9 ]]; then
             enabled=true
           elif [[ "$EVENT" == workflow_dispatch ]]; then
-            echo 'Select the RC7 acceptance branch or its candidate tag.'
+            echo 'Select the RC9 release branch or its candidate tag.'
             exit 1
           fi
           [[ "$source" =~ ^[0-9a-f]{40}$ ]]
@@ -70,6 +70,7 @@ jobs:
         ports: ['6379:6379']
         options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
+      TEST_RC9_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc9
       TEST_RC8_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc8
       TEST_RC7_UPGRADE_DATABASE_URL: postgresql://rc2_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_upgrade_rc7
       TEST_REDIS_URL: redis://127.0.0.1:6379/15
@@ -99,6 +100,7 @@ jobs:
           psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc2'
           psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc7'
           psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc8'
+          psql -h 127.0.0.1 -U rc2_test -d postgres -c 'CREATE DATABASE tamreedy_test_upgrade_rc9'
       - name: Full API, Redis and PostgreSQL fresh/upgrade regression
         run: |
           set -o pipefail
@@ -115,17 +117,17 @@ jobs:
         run: |
           set -euo pipefail
           docker exec "$PG_CONTAINER" pg_dump -U rc2_test -Fc tamreedy_test_rc2 > "$RUNNER_TEMP/fixture.dump"
-          docker exec "$PG_CONTAINER" createdb -U rc2_test tamreedy_test_restore_rc8
+          docker exec "$PG_CONTAINER" createdb -U rc2_test tamreedy_test_restore_rc9
           docker exec -i "$PG_CONTAINER" pg_restore -U rc2_test --exit-on-error \
-            -d tamreedy_test_restore_rc8 < "$RUNNER_TEMP/fixture.dump"
-          restored="$(docker exec "$PG_CONTAINER" psql -U rc2_test -d tamreedy_test_restore_rc8 \
+            -d tamreedy_test_restore_rc9 < "$RUNNER_TEMP/fixture.dump"
+          restored="$(docker exec "$PG_CONTAINER" psql -U rc2_test -d tamreedy_test_restore_rc9 \
             -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM financial_unbalanced_transactions')"
           test "$restored" = 0
           printf 'PostgreSQL backup and isolated restore: PASS\n' >> backend-results.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc8-backend-${{ github.run_attempt }}
+          name: rc9-backend-${{ github.run_attempt }}
           path: backend-results.txt
           if-no-files-found: error
   flutter:
@@ -154,7 +156,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc8-flutter-${{ github.run_attempt }}
+          name: rc9-flutter-${{ github.run_attempt }}
           path: flutter-results.txt
           if-no-files-found: error
   release-package:
@@ -178,24 +180,24 @@ jobs:
         env:
           POSTGRES_PASSWORD: synthetic-postgres
           REDIS_PASSWORD: synthetic-redis
-          JWT_SECRET: synthetic-rc8-fixture-not-a-credential
+          JWT_SECRET: synthetic-rc9-fixture-not-a-credential
           DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
           ALLOWED_ORIGINS: https://test.invalid
           TURN_REALM: turn.test.invalid
           TURN_EXTERNAL_IP: 192.0.2.1
           TURN_SHARED_SECRET: synthetic-turn
-          TURN_TLS_DIR: /tmp/rc8-synthetic-turn
+          TURN_TLS_DIR: /tmp/rc9-synthetic-turn
           TURN_URLS: turns:turn.test.invalid:5349
-          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc8-synthetic-fcm.json
+          FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc9-synthetic-fcm.json
           LIVE_LOCATION_REDIS_ENABLED: 'true'
           LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
           OPEN_MARKETPLACE_ENABLED: 'true'
           OPEN_DISPATCH_ENABLED: 'true'
           PUSH_ENABLED: 'true'
           VOICE_ENABLED: 'false'
-          TAMREEDY_API_IMAGE: tamreedy-api:rc8-000000000000
-          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc8-000000000000
-          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc8-000000000000
+          TAMREEDY_API_IMAGE: tamreedy-api:rc9-000000000000
+          TAMREEDY_WORKER_IMAGE: tamreedy-worker:rc9-000000000000
+          TAMREEDY_ADMIN_IMAGE: tamreedy-admin:rc9-000000000000
         run: |
           printf '%s\n' '{"project_id":"fixture","client_email":"fixture@test.invalid","private_key":"synthetic"}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           compose=(docker compose -p tamreedy -f infra/docker/docker-compose.prod.yml -f infra/docker/release/images.override.yml)
@@ -206,8 +208,8 @@ jobs:
           fi
       - name: Build and verify source archives from this commit
         run: |
-          out="$RUNNER_TEMP/rc8-transfer"
-          extracted="$RUNNER_TEMP/rc8-extracted"
+          out="$RUNNER_TEMP/rc9-transfer"
+          extracted="$RUNNER_TEMP/rc9-extracted"
           python3 scripts/package-rc3-source.py "$PWD" "$out" "${{ needs.candidate.outputs.source }}" source-build
           mkdir "$extracted"
           cd "$out"
@@ -217,12 +219,12 @@ jobs:
           python3 "$extracted/infra/docker/release/release-checks.py" bundle "$out/RELEASE_MANIFEST.json" "$extracted" "$out"
       - uses: actions/upload-artifact@v4
         with:
-          name: rc8-release-package-${{ github.run_attempt }}
+          name: rc9-release-package-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/rc8-transfer/tamreedy-server.tar.gz
-            ${{ runner.temp }}/rc8-transfer/tamreedy-server.zip
-            ${{ runner.temp }}/rc8-transfer/RELEASE_MANIFEST.json
-            ${{ runner.temp }}/rc8-transfer/SHA256SUMS.txt
+            ${{ runner.temp }}/rc9-transfer/tamreedy-server.tar.gz
+            ${{ runner.temp }}/rc9-transfer/tamreedy-server.zip
+            ${{ runner.temp }}/rc9-transfer/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc9-transfer/SHA256SUMS.txt
           if-no-files-found: error
   docker-smoke:
     needs: candidate
@@ -232,15 +234,15 @@ jobs:
     env:
       POSTGRES_PASSWORD: isolated-postgres
       REDIS_PASSWORD: isolated-redis
-      JWT_SECRET: synthetic-rc8-docker-fixture-only
+      JWT_SECRET: synthetic-rc9-docker-fixture-only
       DOCS_ENC_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
       ALLOWED_ORIGINS: https://test.invalid
       TURN_REALM: turn.test.invalid
       TURN_EXTERNAL_IP: 192.0.2.1
       TURN_SHARED_SECRET: synthetic-turn
-      TURN_TLS_DIR: /tmp/rc8-docker-turn
+      TURN_TLS_DIR: /tmp/rc9-docker-turn
       TURN_URLS: turns:turn.test.invalid:5349
-      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc8-docker-fcm.json
+      FCM_SERVICE_ACCOUNT_HOST_FILE: /tmp/rc9-docker-fcm.json
       LIVE_LOCATION_REDIS_ENABLED: 'true'
       LOCATION_POSTGRES_FALLBACK_ENABLED: 'false'
       SCHEDULED_VISITS_ENABLED: 'true'
@@ -260,7 +262,7 @@ jobs:
           mkdir -p "$TURN_TLS_DIR"
           printf '%s\n' '{}' > "$FCM_SERVICE_ACCOUNT_HOST_FILE"
           source_commit=$(git rev-parse HEAD)
-          tag="rc8-${source_commit:0:12}"
+          tag="rc9-${source_commit:0:12}"
           export "TAMREEDY_API_IMAGE=tamreedy-api:$tag"
           export "TAMREEDY_WORKER_IMAGE=tamreedy-worker:$tag"
           export "TAMREEDY_ADMIN_IMAGE=tamreedy-admin:$tag"
@@ -281,7 +283,7 @@ jobs:
             "$TAMREEDY_API_IMAGE" "$TAMREEDY_WORKER_IMAGE" "$TAMREEDY_ADMIN_IMAGE" | tee -a "$RUNNER_TEMP/docker-smoke.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: rc8-docker-smoke-${{ github.run_attempt }}
+          name: rc9-docker-smoke-${{ github.run_attempt }}
           path: ${{ runner.temp }}/docker-smoke.txt
           if-no-files-found: error
   performance:
@@ -293,13 +295,13 @@ jobs:
       postgres:
         image: postgis/postgis:18-3.7
         env:
-          POSTGRES_USER: rc8_test
+          POSTGRES_USER: rc9_test
           POSTGRES_PASSWORD: isolated_ci_only
-          POSTGRES_DB: tamreedy_test_perf_rc8
+          POSTGRES_DB: tamreedy_test_perf_rc9
         ports: ['5432:5432']
         options: >-
           --cpus=2 --memory=1g
-          --health-cmd "pg_isready -U rc8_test -d tamreedy_test_perf_rc8"
+          --health-cmd "pg_isready -U rc9_test -d tamreedy_test_perf_rc9"
           --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
         image: redis:7-alpine
@@ -309,10 +311,10 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://rc8_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_perf_rc8
-      RC8_LOAD_REDIS_URL: redis://127.0.0.1:6379/14
-      RC8_SOURCE: ${{ needs.candidate.outputs.source }}
-      RC8_RESOURCE_PROFILE: PostgreSQL 2 CPUs and 1024 MiB; Redis 1 CPU and 256 MiB; API/workers share runner CPU and memory
+      DATABASE_URL: postgresql://rc9_test:isolated_ci_only@127.0.0.1:5432/tamreedy_test_perf_rc9
+      RC9_LOAD_REDIS_URL: redis://127.0.0.1:6379/14
+      RC9_SOURCE: ${{ needs.candidate.outputs.source }}
+      RC9_RESOURCE_PROFILE: PostgreSQL 2 CPUs and 1024 MiB; Redis 1 CPU and 256 MiB; API/workers share runner CPU and memory
     steps:
       - uses: actions/checkout@v4
         with:
@@ -326,14 +328,14 @@ jobs:
       - run: pnpm --filter @tamreedy/api build && pnpm --filter @tamreedy/worker build
       - run: node infra/db/migrate.mjs
       - name: Actual HTTP, Redis, PostGIS, workers, outbox and 500 authenticated Socket.IO clients
-        run: node apps/api/scripts/rc8-mixed-load.mjs
+        run: node apps/api/scripts/rc9-mixed-load.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc8-performance-${{ github.run_attempt }}
+          name: rc9-performance-${{ github.run_attempt }}
           path: |
-            deploy/rc8-validation/load-rc8.json
-            deploy/rc8-validation/socket-load-500.json
+            deploy/rc9-validation/load-rc9.json
+            deploy/rc9-validation/socket-load-500.json
           if-no-files-found: error
   security-regression:
     needs: candidate
@@ -361,15 +363,15 @@ jobs:
       - name: Verify the changed security-sensitive contracts with synthetic regression data
         run: |
           set -euo pipefail
-          mapfile -d '' rc8 < <(find apps/api/tests -maxdepth 1 -name 'rc8-*.test.mjs' ! -name '*.pg.test.mjs' -print0)
-          test "${#rc8[@]}" -gt 0
+          mapfile -d '' rc9 < <(find apps/api/tests -maxdepth 1 \( -name 'rc8-*.test.mjs' -o -name 'rc9-*.test.mjs' \) ! -name '*.pg.test.mjs' -print0)
+          test "${#rc9[@]}" -gt 0
           status=PASS
           if ! node --test --test-reporter=spec --test-concurrency=2 \
             apps/api/tests/auth.test.mjs apps/api/tests/device-session.test.mjs \
             apps/api/tests/rc2-private-events.test.mjs apps/api/tests/rc3-voice-outbox.test.mjs \
             apps/api/tests/patient_support_record.test.mjs apps/api/tests/admin-stalled-request-closure.test.mjs \
             apps/api/tests/rc7_chat_isolation.test.mjs apps/api/tests/rc7_billing_exceptions.test.mjs \
-            apps/worker/tests/push.test.mjs "${rc8[@]}" | tee security-regression.txt; then
+            apps/worker/tests/push.test.mjs "${rc9[@]}" | tee security-regression.txt; then
             status=FAILED
           fi
           if grep -E '^ℹ skipped [1-9]' security-regression.txt; then status=FAILED; fi
@@ -385,7 +387,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc8-security-regression-${{ github.run_attempt }}
+          name: rc9-security-regression-${{ github.run_attempt }}
           path: |
             security-results.json
             security-regression.txt
@@ -403,8 +405,8 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          pattern: rc8-*-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rc8-job-evidence
+          pattern: rc9-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc9-job-evidence
       - name: Fail closed unless every required job and exact-source artifact pass
         env:
           TESTED_SOURCE: ${{ needs.candidate.outputs.source }}
@@ -412,14 +414,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TESTED_SOURCE"
-          python3 scripts/record-rc7-acceptance.py "$RUNNER_TEMP/rc8-job-evidence" "$RUNNER_TEMP/rc8-acceptance" \
-            "$TESTED_SOURCE" "$JOB_RESULTS" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --profile rc8
-          python3 infra/docker/release/release-checks.py acceptance "$RUNNER_TEMP/rc8-acceptance/RELEASE_MANIFEST.json"
+          python3 scripts/record-rc7-acceptance.py "$RUNNER_TEMP/rc9-job-evidence" "$RUNNER_TEMP/rc9-acceptance" \
+            "$TESTED_SOURCE" "$JOB_RESULTS" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --profile rc9
+          python3 infra/docker/release/release-checks.py acceptance "$RUNNER_TEMP/rc9-acceptance/RELEASE_MANIFEST.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc8-acceptance-${{ github.run_attempt }}
+          name: rc9-acceptance-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/rc8-acceptance/RELEASE_MANIFEST.json
-            ${{ runner.temp }}/rc8-acceptance/SHA256SUMS.txt
+            ${{ runner.temp }}/rc9-acceptance/RELEASE_MANIFEST.json
+            ${{ runner.temp }}/rc9-acceptance/SHA256SUMS.txt
           if-no-files-found: error

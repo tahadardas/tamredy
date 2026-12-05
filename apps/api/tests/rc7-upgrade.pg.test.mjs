@@ -11,6 +11,8 @@ const upgrades = [
     first:'109_rc7_assignment_chat_isolation'},
   {from:'RC7',through:113,dbUrl:process.env.TEST_RC8_UPGRADE_DATABASE_URL,database:'tamreedy_test_upgrade_rc8',
     first:'114_rc8_clinical_execution_identity'},
+  {from:'RC8',through:116,dbUrl:process.env.TEST_RC9_UPGRADE_DATABASE_URL,database:'tamreedy_test_upgrade_rc9',
+    first:'117_rc9_worker_wakeup'},
 ];
 const sqlDirectory=new URL('../../../infra/db/migrations/',import.meta.url);
 
@@ -54,10 +56,12 @@ async function integrity(q) {
     'Missing duplicate billing exception guard');
   assert.ok(indexes.some(row=>row.tablename==='nurse_locations'&&/accepted_received_at/.test(row.indexdef)),
     'Missing durable accepted GPS point index');
+  const triggers=(await q("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).rows.map(row=>row.tgname);
+  for (const required of ['trg_dispatch_ready','trg_outbox_ready']) assert.ok(triggers.includes(required),'Missing '+required);
 }
 
 for (const {from,through,dbUrl,database,first} of upgrades) {
-test(`${from} upgrade preserves historical records and installs RC8 integrity checks`,{
+test(`${from} upgrade preserves historical records and installs release integrity checks`,{
   skip:!dbUrl&&`Provide a disposable ${database} schema`,
   timeout:120_000,
 },async t=>{

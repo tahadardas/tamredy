@@ -43,9 +43,14 @@ RC8_MIGRATIONS = RC7_MIGRATIONS | {
     "114_rc8_clinical_execution_identity.sql", "115_rc8_billing_travel_evidence.sql",
     "116_rc8_accepted_location_recovery.sql",
 }
+RC9_VERSION = "3.1.0-rc.9"
+RC9_TARGET = "feature/tamreedy-rc9-final-production"
+RC9_BASE = "3ff69e5ea436e97115b0568fcf9efee0bb879716"
+RC9_MIGRATIONS = RC8_MIGRATIONS | {"117_rc9_worker_wakeup.sql"}
 RELEASE_PROFILES = {
     RC7_VERSION: (RC7_TARGET, RC7_BASE, RC7_MIGRATIONS),
     RC8_VERSION: (RC8_TARGET, RC8_BASE, RC8_MIGRATIONS),
+    RC9_VERSION: (RC9_TARGET, RC9_BASE, RC9_MIGRATIONS),
 }
 SECRET_STEM = re.compile(r"(?:^|[-_.])(?:fcm|firebase|service[-_]account|secrets?)(?:[-_.]|$)", re.I)
 CREDENTIAL = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
