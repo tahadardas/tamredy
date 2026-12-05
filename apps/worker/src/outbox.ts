@@ -34,7 +34,7 @@ export async function deliverOutbox(
       WHERE ${channel}_published_at IS NULL
         AND ${channel}_dead_at IS NULL
         AND (${channel}_lease_until IS NULL OR ${channel}_lease_until<=statement_timestamp())
-      ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED
+      ORDER BY id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
     )
     UPDATE outbox_events e SET ${channel}_lease_token=$1,
       ${channel}_lease_until=statement_timestamp()+interval '3 minutes'
@@ -47,26 +47,35 @@ export async function deliverOutbox(
     for (const event of events) if (event.event_type === 'offer.created') perfStage(`worker.outbox_claim_${channel}`, Number(event.age_ms));
   }
   const ids = events.map(event => String(event.id));
-  const acknowledge = (delivered: string[]) => db.query(`
-    UPDATE outbox_events SET ${channel}_published_at=statement_timestamp(),
-      ${channel}_lease_token=NULL,${channel}_lease_until=NULL
-    WHERE id = ANY($1::bigint[]) AND ${channel}_lease_token=$2
-  `,[delivered,token]);
+  // The realtime and push channels update the same rows. Both must lock them in id order:
+  // a bare multi-row UPDATE locks in plan order, and two different orders deadlock.
+  // The uncorrelated subquery takes every lock, in order, before the first row is updated.
+  // Do not turn it into UPDATE ... FROM a locking CTE: after a concurrent update that
+  // form silently left rows of the batch unchanged.
+  const updateOwned = (owned: string[], assignments: string) => db.query(`
+    UPDATE outbox_events SET ${assignments}
+    WHERE id=ANY($1::bigint[]) AND ${channel}_lease_token=$2
+      AND (SELECT count(*) FROM (
+        SELECT id FROM outbox_events
+        WHERE id=ANY($1::bigint[]) AND ${channel}_lease_token=$2
+        ORDER BY id FOR NO KEY UPDATE
+      ) locked) > 0
+  `,[owned,token]);
+  const acknowledge = (delivered: string[]) => updateOwned(delivered,`
+    ${channel}_published_at=statement_timestamp(),
+    ${channel}_lease_token=NULL,${channel}_lease_until=NULL`);
   // No database session or row lock is held while contacting external services.
   try {
     await deliver(events);
   } catch (error) {
     const failed = error instanceof PartialDeliveryError ? ids.filter(id => error.failedIds.includes(id)) : ids;
     if (failed.length < ids.length) await acknowledge(ids.filter(id => !failed.includes(id)));
-    await db.query(`
-      UPDATE outbox_events SET
-        ${channel}_attempts=${channel}_attempts+1,
-        ${channel}_dead_at=CASE WHEN ${channel}_attempts+1>=12 THEN statement_timestamp() END,
-        ${channel}_lease_token=NULL,
-        ${channel}_lease_until=statement_timestamp()
-          + (least(600,power(2,least(10,${channel}_attempts+1)))+random()*2)*interval '1 second'
-      WHERE id=ANY($1::bigint[]) AND ${channel}_lease_token=$2
-    `,[failed,token]);
+    await updateOwned(failed,`
+      ${channel}_attempts=${channel}_attempts+1,
+      ${channel}_dead_at=CASE WHEN ${channel}_attempts+1>=12 THEN statement_timestamp() END,
+      ${channel}_lease_token=NULL,
+      ${channel}_lease_until=statement_timestamp()
+        + (least(600,power(2,least(10,${channel}_attempts+1)))+random()*2)*interval '1 second'`);
     throw error;
   }
   await acknowledge(ids);
