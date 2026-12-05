@@ -133,7 +133,9 @@ class OfferStore extends ChangeNotifier {
 
   void _scheduleOfferRetry(int session, {Duration? retryAfter}) {
     if (session != _sessionGen || canPresentOffers?.call() == false ||
-        _offerRetryTimer != null) return;
+        _offerRetryTimer != null) {
+      return;
+    }
     const intervals = [2, 4, 8, 15, 30];
     final backoff = Duration(
       seconds: intervals[_offerRetryAttempt],

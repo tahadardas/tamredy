@@ -175,8 +175,9 @@ class _NurseClinicalNotesScreenState extends State<NurseClinicalNotesScreen> {
           'تم إرسال الملاحظة السريرية وحفظ القياسات المدخلة',
           tone: TamToastTone.success,
         );
-        if (ModalRoute.of(context)?.isCurrent == true)
+        if (ModalRoute.of(context)?.isCurrent == true) {
           Navigator.of(context).pop(true);
+        }
       }
     } catch (e) {
       if (mounted) {

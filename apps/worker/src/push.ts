@@ -336,7 +336,7 @@ async function openOfferIds(db: Db, offerIds: string[]): Promise<Set<string>> {
 function buildFcmDataMap(e: OutboxEvent, userId: string, role?: string, targetApp?: string): Record<string, string> {
   const p = e.payload ?? {};
   const eventId = p.eventId ? String(p.eventId) : String(e.id);
-  const eventType = p.eventType ? String(p.eventType) : e.event_type;
+  const eventType = e.event_type==='chat.message' ? e.event_type : p.eventType ? String(p.eventType) : e.event_type;
   const resolvedRole = role ?? (p.recipientRole ? String(p.recipientRole) : '');
   const resolvedApp = targetApp ?? (p.targetApp ? String(p.targetApp) : (targetAppForRole(resolvedRole) ?? ''));
   const deepLink = p.deepLink ? String(p.deepLink) : deepLinkForPush(eventType, resolvedRole || undefined, p);

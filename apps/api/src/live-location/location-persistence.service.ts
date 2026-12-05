@@ -1,4 +1,4 @@
-import { decodeAcceptedLocation } from '../../../../packages/backend-policy/live-location.mjs';
+import { decodeAcceptedLocation, type LocationDb } from '../../../../packages/backend-policy/live-location.mjs';
 import { gpsDigest, lockLocationAuthority, persistLocationCheckpoint } from '../../../../packages/backend-policy/location-checkpoint.mjs';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service.js';
@@ -47,7 +47,8 @@ export class LocationPersistenceService {
   }
 
   async current(nurseId: string, client?:PoolClient): Promise<(PreviousLocation & {reconciliationRequired:boolean;lastAccepted:PreviousLocation|null}) | null> {
-    const result = await (client??this.db).query(
+    const connection: LocationDb = client??this.db;
+    const result = await connection.query(
       `SELECT ST_Y(location::geometry) AS latitude,ST_X(location::geometry) AS longitude,
         captured_at,received_at,payload_digest,sequence_number,session_id,reconciliation_required,
         accepted_session_id,accepted_sequence_number,accepted_captured_at,accepted_received_at,
@@ -55,7 +56,7 @@ export class LocationPersistenceService {
       FROM nurse_locations WHERE nurse_id=$1`,
       [nurseId],
     );
-    if (!result.rowCount || !result.rows[0].session_id) return null;
+    if (!result.rows[0]?.session_id) return null;
     const row = result.rows[0];
     const accepted=decodeAcceptedLocation(row);
     return {

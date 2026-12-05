@@ -221,7 +221,9 @@ class PatientAlarm {
     final event = AppNotificationEvent.fromMap(data);
     final notifKey = patientAlertKey(event);
     if (notifKey == null || coordinator?.acceptEvent(event, dedupe: true) == false ||
-        !_markHandled(notifKey)) return;
+        !_markHandled(notifKey)) {
+      return;
+    }
     final type = event.eventType;
 
     final title = titleOverride ??

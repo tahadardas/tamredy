@@ -62,7 +62,7 @@ class NurseClinicalExecution {
     final operationId = pending?['operationId'];
     final same = pending != null && operationId is String &&
         jsonEncode(pending['payload']) == jsonEncode(payload);
-    final key = same && operationId is String ? operationId : _api.newIdempotencyKey();
+    final key = same ? operationId : _api.newIdempotencyKey();
     await writeDraft(kind, jsonEncode({'operationId': key, 'payload': payload}));
     assertCurrent();
     final result = await _api.post(endpoint, {

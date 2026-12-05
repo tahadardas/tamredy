@@ -186,7 +186,9 @@ class VisitStore extends ChangeNotifier {
     if (session != _sessionGeneration) return;
     if (bill?.requestId != request && _collectionRequestId != request &&
         activeUnpaidInvoice?.requestId != request &&
-        (requestId != request || phase != NurseVisitPhase.completed)) return;
+        (requestId != request || phase != NurseVisitPhase.completed)) {
+      return;
+    }
     await loadBill(targetRequestId:request);
   }
 

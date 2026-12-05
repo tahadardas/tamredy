@@ -145,8 +145,12 @@ export async function readLiveLocations({nurseIds,redis,db,redisEnabled,allowPos
     const durableWins=!authority && candidate && durable &&
       !sameLocationIdentity(durable,candidate) && !isNewerLocation(candidate,durable);
     const fallback=authority ? accepted : durable;
-    const selected=!postgresOnly && !row.reconciliation_required && !durableWins && candidate
-      ? candidate : !redisEnabled || allowPostgresFallback ? fallback : null;
+    const cacheUsable=!postgresOnly && !row.reconciliation_required && !durableWins;
+    // A plain cache miss recovers only a committed accepted identity. Legacy rows
+    // without one still need an outage, a fence or a newer durable fix.
+    const mayRecover=authority || !cacheUsable;
+    const selected=cacheUsable && candidate ? candidate :
+      mayRecover && (!redisEnabled || allowPostgresFallback) ? fallback : null;
     if (selected) locations.set(row.nurse_id,selected);
   }
   return locations;

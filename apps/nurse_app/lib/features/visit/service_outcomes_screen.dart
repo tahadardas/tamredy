@@ -249,7 +249,7 @@ class _ServiceOutcomesScreenState extends State<ServiceOutcomesScreen> {
                 final saved = await Navigator.of(context).push(MaterialPageRoute<bool>(
                 builder: (_) => NurseClinicalNotesScreen(
                   session: widget.session,
-                  requestId: _requestId!,
+                  requestId: _requestId,
                   patientName: widget.session.visit.patientName ?? 'المريض',
                 ),
                 ));
