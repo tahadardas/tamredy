@@ -33,6 +33,8 @@ export async function doDispatch(pool: pg.Pool, reconcileSeconds=dispatchInteger
   try {
     const claimed = performance.now();
     await c.query('BEGIN');
+    // The eligibility functions would otherwise replan their commission query for every nurse.
+    await c.query('SET LOCAL plan_cache_mode=force_generic_plan');
     // Location columns are only read when the live-location reader will use them.
     const features = featureCapabilities();
     const location = features.liveLocationRedisEnabled ? `, ${locationContextColumns('cr')}` : '';
